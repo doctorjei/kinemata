@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import textwrap
+import tomllib
+from pathlib import Path
 
 import pytest
+import yapyon
 
 from kinemata.attestations import ATTESTATIONS_PATH
 from kinemata.baseline import BASELINE_NAME
@@ -110,3 +113,25 @@ def test_general_project_paths_remain_anchored_at_the_toml_config(tmp_path):
     assert settings.baseline == root / BASELINE_NAME
     assert settings.attestations_path == tmp_path / ATTESTATIONS_PATH
     assert general.parent != path.parent
+
+
+def test_this_repositorys_project_section_is_the_general_record():
+    """The real migration preserves the TOML project's parsed settings."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "project" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["project"] == {
+        "root": ".",
+        "exclude": [
+            "tests/", "corpus/", ".venv/", "LICENSE.md", "AIPOLICY.md",
+        ],
+    }
+
+    settings = load(toml)
+
+    assert settings.root == root
+    assert settings.declared_exclude == tuple(document["project"]["exclude"])
+    assert f"/{GENERAL_CONFIG_PATH.as_posix()}" in settings.own_files
