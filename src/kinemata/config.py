@@ -5,8 +5,9 @@ so adopting the tool is a config file, not a subclass.
 
 TOML because ``tomllib`` is stdlib, chosen while the core took no dependency.
 Its one dependency now is ``yapyon``, the format kinemata's own files are moving
-to, starting with :mod:`kinemata.attestations`. A registry whose source is YAML
-pulls PyYAML in only when that source is declared.
+to. ``general.yap`` may supply configuration sections alongside the required
+TOML anchor; :mod:`kinemata.attestations` already uses it for attestations. A
+registry whose source is YAML pulls PyYAML in only when that source is declared.
 
 Example::
 
@@ -54,6 +55,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+import yapyon
 
 from . import regions
 from .adapters.bibliography import Bibliography, duplicate_keys
@@ -128,6 +131,9 @@ from .targets import TARGET_FORM as FUNNEL_FORM
 from .targets import TargetError
 
 CONFIG_NAMES = ("kinemata.toml", ".kinemata.toml")
+
+#: Optional general configuration beside the required TOML discovery anchor.
+GENERAL_CONFIG_PATH = Path(".config") / "kinemata" / "general.yap"
 
 
 class ConfigError(Exception):
@@ -1228,13 +1234,37 @@ def _boundary(spec: dict[str, Any], path: Path) -> str:
         ) from exc
 
 
+def _load_general(path: Path) -> dict[str, Any]:
+    """The optional literal record that supplements the TOML configuration."""
+    if not path.is_file():
+        return {}
+    try:
+        document = yapyon.loads_record(path.read_text(encoding="utf-8"), source=str(path))
+    except yapyon.AkanError as why:
+        raise ConfigError(f"cannot read {path}: not a yapyon record: {why}") from why
+    if not isinstance(document, dict):
+        raise ConfigError(f"cannot read {path}: not a yapyon record")
+    return dict(document)
+
+
 def load(path: str | Path) -> Settings:
-    """Read a ``kinemata.toml`` into ready-to-use registries."""
+    """Read a TOML anchor and its optional general record into registries."""
     path = Path(path)
     try:
         raw = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
+
+    general_path = path.parent / GENERAL_CONFIG_PATH
+    general = _load_general(general_path)
+    duplicate_sections = sorted(set(raw) & set(general))
+    if duplicate_sections:
+        sections = ", ".join(repr(section) for section in duplicate_sections)
+        raise ConfigError(
+            f"{path} and {general_path} both declare {sections}; top-level "
+            "configuration sections must be in only one file."
+        )
+    raw.update(general)
 
     # Before anything is read out of it, because every question below is asked
     # of a table this pass may find nothing declares. A misspelled array of
@@ -1244,6 +1274,8 @@ def load(path: str | Path) -> Settings:
 
     project = raw.get("project", {})
     _reject_unknown(project, PROJECT_KEYS, f"{path}: [project]")
+    # A Yapyon section changes declarations, not discovery: project-relative
+    # paths stay anchored at the required TOML file that `find_config()` found.
     root = (path.parent / project.get("root", ".")).resolve()
 
     declarations = raw.get("registry", [])
@@ -1448,7 +1480,8 @@ def load(path: str | Path) -> Settings:
     except AttestationError as why:
         raise ConfigError(str(why)) from why
     own_files = _own_files(
-        root, (path, baseline, root / RATCHET_DIRECTORY, attestations_path)
+        root,
+        (path, general_path, baseline, root / RATCHET_DIRECTORY, attestations_path),
     )
     exclude = declared_exclude + git_ignored(root) + own_files
     claim_suffixes = _strings(

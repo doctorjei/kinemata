@@ -1,0 +1,112 @@
+"""The optional Yapyon record supplements, but never replaces, TOML config."""
+
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+
+from kinemata.attestations import ATTESTATIONS_PATH
+from kinemata.baseline import BASELINE_NAME
+from kinemata.config import GENERAL_CONFIG_PATH, ConfigError, load
+
+
+def write_toml(tmp_path, body):
+    path = tmp_path / "kinemata.toml"
+    path.write_text(textwrap.dedent(body).lstrip())
+    return path
+
+
+def write_general(tmp_path, body):
+    path = tmp_path / GENERAL_CONFIG_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(body).lstrip())
+    return path
+
+
+def registry(tmp_path):
+    (tmp_path / "values.py").write_text('VALUE = "declared value"\n')
+    return """
+        [[registry]]
+        name = "values"
+        kind = "python-constants"
+        modules = ["values.py"]
+    """
+
+
+def test_a_toml_only_configuration_loads_without_a_general_record(tmp_path):
+    path = write_toml(tmp_path, """
+        [claims]
+        suffixes = [".md"]
+    """)
+
+    settings = load(path)
+
+    assert not (tmp_path / GENERAL_CONFIG_PATH).exists()
+    assert settings.root == tmp_path
+    assert settings.claim_suffixes == (".md",)
+
+
+def test_a_general_record_contributes_a_section_alongside_toml(tmp_path):
+    path = write_toml(tmp_path, registry(tmp_path))
+    write_general(tmp_path, """
+        claims:
+          suffixes:
+            - ".md"
+    """)
+
+    settings = load(path)
+
+    assert [item.name for item in settings.registries] == ["values"]
+    assert settings.claims_declared
+    assert settings.claim_suffixes == (".md",)
+    assert f"/{GENERAL_CONFIG_PATH.as_posix()}" in settings.own_files
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "claims:\n",
+        "[1, 2]\n",
+    ],
+    ids=["invalid", "non-record"],
+)
+def test_an_invalid_or_non_record_general_file_is_a_config_error(tmp_path, body):
+    path = write_toml(tmp_path, "[claims]\n")
+    general = write_general(tmp_path, body)
+
+    with pytest.raises(ConfigError, match="not a yapyon record") as caught:
+        load(path)
+
+    assert str(general) in str(caught.value)
+
+
+def test_a_section_declared_in_both_files_is_refused(tmp_path):
+    path = write_toml(tmp_path, "[claims]\n")
+    general = write_general(tmp_path, "claims:\n  suffixes:\n    - '.md'\n")
+
+    with pytest.raises(ConfigError) as caught:
+        load(path)
+
+    message = str(caught.value)
+    assert str(path) in message
+    assert str(general) in message
+    assert "'claims'" in message
+
+
+def test_general_project_paths_remain_anchored_at_the_toml_config(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    path = write_toml(tmp_path, registry(root))
+    general = write_general(tmp_path, """
+        project:
+          root: "project"
+    """)
+
+    settings = load(path)
+
+    assert settings.root == root
+    assert [item.name for item in settings.registries] == ["values"]
+    assert settings.baseline == root / BASELINE_NAME
+    assert settings.attestations_path == tmp_path / ATTESTATIONS_PATH
+    assert general.parent != path.parent
