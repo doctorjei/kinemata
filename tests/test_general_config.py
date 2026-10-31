@@ -157,3 +157,24 @@ def test_this_repositorys_claims_section_is_the_general_record():
     assert settings.claim_suffixes == tuple(document["claims"]["suffixes"])
     assert settings.historical == tuple(document["claims"]["historical"])
     assert settings.external is document["claims"]["external"]
+
+
+def test_this_repositorys_citations_section_is_the_general_record():
+    """The real migration preserves the TOML citation policy exactly."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "citations" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["citations"] == {
+        "provenance": True,
+        "suffixes": [".py", ".md"],
+        "resources": "docs/resources.toml",
+    }
+
+    settings = load(toml)
+
+    assert settings.provenance is document["citations"]["provenance"]
+    assert settings.citation_suffixes == tuple(document["citations"]["suffixes"])
+    assert settings.resources_path == root / document["citations"]["resources"]

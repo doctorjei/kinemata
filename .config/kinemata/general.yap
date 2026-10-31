@@ -90,3 +90,50 @@ claims:
 # is reported by name and never gates: a check that goes red on weather teaches
 # its reader to skim a red gate.
   external: True
+
+# Every citation carries a stamp. Armed 2026-09-11, and the existing population
+# goes into the ratchet rather than being stamped by hand -- which is the
+# adoption path `provenance.py` describes, taken here for reasons that were
+# measured rather than assumed.
+#
+# The tree carried 67 undated citations when this was turned on: 60 paths, 6
+# web addresses and one link. **All six addresses, and the link, are inside
+# LICENSE.md and AIPOLICY.md**, which this project keeps as received -- so every
+# citation the staleness clock would ever read is in text nobody here may edit.
+# There is no way to say "this document is quoted material" short of excluding
+# it from every scan, which would cost the spelling and claims checks over it
+# too; boarded rather than built around.
+#
+# That leaves 60 local paths, and a stamp on one buys nothing a run does not
+# already provide: section 6 scopes the clock to kinds that leave the machine,
+# because a path is settled locally every time. Hand-stamping them would be 60
+# tokens of ceremony with no reader.
+#
+# So what arming buys here is the forward half: a citation added from now on
+# must be dated. That is the half worth having, and it is the half the ratchet
+# leaves live.
+#
+# Where a citation's date lives, which is two different answers for two
+# different readers. A stamp records when a checker last confirmed a reference;
+# that is apparatus, and apparatus belongs where developers read. In `README.md`
+# and `docs/` it is a token a reader has to learn to ignore, in the documents
+# this project uses to explain itself.
+#
+# `suffixes` was the first answer and dropped those documents from the policy.
+# Not a suppression -- the citations there were not exempted findings, they were
+# not findings, because the policy did not reach them -- but it bought the
+# notation's absence by giving up the coverage.
+#
+# `resources` is the better answer and both are kept, because they are not the
+# same offer: a project that wants a tree genuinely out of the policy's reach is
+# making a legitimate declaration. Here the scope is widened back to documents
+# and the four user-facing ones are declared in a list that carries their date.
+# Measured before it was built: 32 citations in those four files, all `path`
+# kind, so what this buys today is coverage rather than freshness -- it starts
+# paying the day one of them cites something that leaves the machine.
+citations:
+  provenance: True
+  suffixes:
+    - ".py"
+    - ".md"
+  resources: "docs/resources.toml"
