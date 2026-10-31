@@ -15,64 +15,6 @@
 # them yields 13 entries, no strong findings and 4 weak signals, so it would be
 # a real check that currently protects nothing. Not declared for that reason
 # alone, and the sentence above is corrected rather than left to be trusted.
-# Documentation is a registry of claims about this tree, so it gets checked
-# like one. `historical` names records that cite what was true when written --
-# an archive is not stale, it is an archive.
-#
-# `.py` is deliberately absent, and this is the measurement rather than an
-# oversight. Docstrings here are documentation -- the convention is that they
-# name the incident or measurement that forced the design -- and nothing was
-# reading them, which cost two dead references to a design document that had
-# moved, in `contract.py` and `projection.py`, the two files a reader opens
-# first. `claims` can read them now, and both were found by adding the suffix.
-#
-# Measured 2026-09-10 with the suffix added: 95 claims, 24 unresolved, and the
-# two real ones are the whole yield. The rest are correct as written -- short
-# hashes belonging to the corpus repositories this project validated against,
-# paths naming another project's files, and prose teaching a shape. The evidence
-# these docstrings cite is mostly outside this tree, so a checker of this tree
-# cannot settle it.
-#
-# The largest class there was a gap rather than a property: text that *shows* a
-# shape had no way to say so, because a markdown document marks an illustration
-# with a fence and a docstring had no equivalent. The illustration role closed
-# it. Re-measured 2026-09-11: 18 unresolved under `src/` become 10, the 8 that
-# went are all illustrations, and the suffix now reaches `[[count]]` through the
-# same reduction -- so the docstring explaining the test-count oracle, which
-# recounts numbers this project's notes once claimed and cannot be reworded
-# without deleting the record, is marked rather than tripping the oracle.
-#
-# Armed 2026-09-11, with a residue of zero and no exemptions at all -- which is
-# the only reason it is on. The blocker was never the mechanism: it was ten
-# citations of other people's repositories, real evidence that cannot resolve
-# here because those trees are gitignored corpora absent from a clean clone.
-#
-# Nine are now declared in `docs/bibliography.toml` under the `Px` and `Cx`
-# codes, each naming the repository that owns it, so the sentence keeps its
-# readable target and the gate stops judging this tree for another's contents. The
-# tenth was not evidence at all -- `workset.yaml` is a filename that project's
-# code composes at run time, and no file of that name is in the repository
-# being scanned, so declaring it as a path there would have put a false
-# statement into declared data. It is marked as shown instead.
-#
-# A ratchet over `claims` was built first and is deliberately unused here. An
-# accepted-set of zero is the stronger position: every exemption is a thing a
-# later reader has to re-derive the reason for.
-[claims]
-suffixes = [".md", ".py"]
-historical = ["archives/"]
-
-# A URL is a claim about the world, and it was the one claim in these documents
-# nothing could falsify: link checking skipped any target carrying a scheme, so
-# a dead OpenFastTrace URL sat in this box's conventions until a person reading
-# them noticed. Opt-in, because a documentation checker that reaches the network
-# unasked is a surprise and an air-gapped CI would fail with nothing wrong.
-#
-# Only 404 and 410 fail. A timeout, a 5xx or the 403 a bot-hostile host returns
-# is reported by name and never gates: a check that goes red on weather teaches
-# its reader to skim a red gate.
-external = true
-
 # A value in prose, and the command that settles it. Opt-in, because settling
 # it means running a command named in a config file -- a trust decision worth
 # making deliberately. Declared here because the failure is real: this project's

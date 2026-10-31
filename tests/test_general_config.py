@@ -135,3 +135,25 @@ def test_this_repositorys_project_section_is_the_general_record():
     assert settings.root == root
     assert settings.declared_exclude == tuple(document["project"]["exclude"])
     assert f"/{GENERAL_CONFIG_PATH.as_posix()}" in settings.own_files
+
+
+def test_this_repositorys_claims_section_is_the_general_record():
+    """The real migration preserves the TOML claims policy exactly."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "claims" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["claims"] == {
+        "suffixes": [".md", ".py"],
+        "historical": ["archives/"],
+        "external": True,
+    }
+
+    settings = load(toml)
+
+    assert settings.claims_declared
+    assert settings.claim_suffixes == tuple(document["claims"]["suffixes"])
+    assert settings.historical == tuple(document["claims"]["historical"])
+    assert settings.external is document["claims"]["external"]
