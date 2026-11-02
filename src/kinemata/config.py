@@ -5,8 +5,8 @@ makes adopting the tool a config file, not a subclass.
 
 TOML was chosen while ``tomllib`` let the core take no dependency; those configs
 remain supported, including complementary sections during migration. The
-canonical ``general.yap`` now loads without a TOML anchor. A registry whose
-source is YAML still pulls PyYAML in only when that source is declared.
+canonical ``.config/kinemata/general.yap`` [0TS68QR-Pa] loads directly. A registry
+whose source is YAML still pulls PyYAML in only when that source is declared.
 
 Legacy TOML example (the declaration keys are the same in either format)::
 
@@ -761,29 +761,23 @@ def _build_substitutions(spec: dict[str, Any], root: Path, path: Path) -> BaseRe
     """
     words = spec.get("words")
     source = spec.get("source")
-    if words and source:
-        raise ConfigError(
-            f"registry {spec.get('name', '?')!r}: give 'words' or 'source', not both"
-        )
+    at = f"registry {spec.get('name', '?')!r}"
+    if "words" in spec and "source" in spec:
+        raise ConfigError(f"{at}: give 'words' or 'source', not both")
+    if source is not None and not isinstance(source, str):
+        raise ConfigError(f"{at}: source is a filename, not {type(source).__name__}")
     if source:
         path = root / source
         if not path.is_file():
-            raise ConfigError(
-                f"registry {spec.get('name', '?')!r}: no such file: {path}"
-            )
-        try:
-            words = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError) as exc:
-            raise ConfigError(
-                f"registry {spec.get('name', '?')!r}: cannot read {path}: {exc}"
-            ) from exc
-        words = words.get("words", words)
+            raise ConfigError(f"{at}: no such file: {path}")
+        document = _read_mapping(path)
+        words = document.get("words", document)
+    if words is not None and not isinstance(words, Mapping):
+        raise ConfigError(f"{path}: {at}: words is a mapping, not {type(words).__name__}")
     if not words:
         raise ConfigError(
-            f"registry {spec.get('name', '?')!r}: substitutions needs 'words' "
-            "or a 'source' file holding them"
+            f"{path}: {at}: substitutions needs 'words' or a 'source' file holding them"
         )
-    at = f"registry {spec.get('name', '?')!r}"
     try:
         return Substitutions(
             words,
@@ -793,7 +787,7 @@ def _build_substitutions(spec: dict[str, Any], root: Path, path: Path) -> BaseRe
             boundary=spec.get("boundary", "prose"),
         )
     except ValueError as exc:
-        raise ConfigError(f"registry {spec.get('name', '?')!r}: {exc}") from exc
+        raise ConfigError(f"{path}: {at}: {exc}") from exc
 
 
 #: What a bibliography's own file may declare. Refused rather than ignored, for
@@ -1002,6 +996,10 @@ def _build_bibliography(spec: dict[str, Any], root: Path, path: Path) -> BaseReg
     """
     name = spec.get("name", "?")
     source = spec.get("source")
+    if source is not None and not isinstance(source, str):
+        raise ConfigError(
+            f"registry {name!r}: source is a filename, not {type(source).__name__}"
+        )
     if not source:
         raise ConfigError(
             f"registry {name!r}: bibliography needs 'source', the file its "
@@ -1010,16 +1008,15 @@ def _build_bibliography(spec: dict[str, Any], root: Path, path: Path) -> BaseReg
     path = root / source
     if not path.is_file():
         raise ConfigError(f"registry {name!r}: no such file: {path}")
-    try:
-        document = tomllib.loads(path.read_text())
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(f"registry {name!r}: cannot read {path}: {exc}") from exc
-
-    _reject_unknown(document, BIBLIOGRAPHY_KEYS, f"registry {name!r}: {source}")
+    document = _read_mapping(path)
+    _reject_unknown(document, BIBLIOGRAPHY_KEYS, f"registry {name!r}: {path}")
+    records = document.get("entry", [])
+    if not isinstance(records, list):
+        raise ConfigError(f"{path}: registry {name!r}: entry is a list of tables")
 
     try:
         return Bibliography(
-            document.get("entry", ()),
+            records,
             name=spec.get("name", "sources"),
             home=str(source),
             types=document.get("types"),
@@ -1028,7 +1025,7 @@ def _build_bibliography(spec: dict[str, Any], root: Path, path: Path) -> BaseReg
             closed=_flag(spec, "closed", f"registry {name!r}"),
         )
     except ValueError as exc:
-        raise ConfigError(str(exc)) from exc
+        raise ConfigError(f"{path}: {exc}") from exc
 
 
 #: Keys the loader consumes on an ``import`` registry. Everything else in the
@@ -1250,8 +1247,13 @@ def _boundary(spec: dict[str, Any], path: Path) -> str:
         ) from exc
 
 
-def _read_config(path: Path) -> dict[str, Any]:
-    """One required document; record loading never evaluates Yapyon expressions."""
+def _read_mapping(path: Path) -> dict[str, Any]:
+    """A literal mapping document, before its caller checks the owned vocabulary.
+
+    General configuration and reader-facing registry sources share the same
+    safety boundary. ``loads_record`` refuses deferred expressions instead of
+    evaluating them; legacy sources still use the native TOML parser.
+    """
     try:
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".yap":
@@ -1266,6 +1268,12 @@ def _read_config(path: Path) -> dict[str, Any]:
         raise ConfigError(f"cannot read {path}: not a yapyon record mapping")
     if any(not isinstance(key, str) for key in document):
         raise ConfigError(f"{path}: document root keys must be strings")
+    return document
+
+
+def _read_config(path: Path) -> dict[str, Any]:
+    """One required configuration document, with its section shapes checked."""
+    document = _read_mapping(path)
     _reject_unknown(document, ROOT_KEYS, f"{path}: document root")
     for section, value in document.items():
         mapping = section in {"project", "claims", "citations", "context", "command"}

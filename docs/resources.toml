@@ -16,10 +16,9 @@
 #
 # Measured 2026-09-11 before this file existed: 32 citations across these four
 # documents, all of them `path` kind, all undated. `docs/citations.md` is the
-# fifth user-facing document and is deliberately absent -- every citation in it
-# is inside a fenced block, which the policy reads as display rather than use,
-# so an entry for it would date nothing. The catch asks for one the day that
-# changes.
+# fifth user-facing document and is deliberately absent: its notation examples
+# are fenced displays, and its references in prose carry inline citation stamps.
+# It uses the apparatus it documents rather than dating those references here.
 
 [[resource]]
 path = "README.md"

@@ -85,12 +85,44 @@ the canonical layout is standalone; it does not pull in a nearby legacy file.
 
 Once every section has moved, the empty TOML anchor is unnecessary and can be
 removed. Update any saved `-c/--config` arguments that explicitly name that old
-file before removing it; an explicit missing path is not redirected. A
-data-preserving migration leaves declaration fingerprints unchanged;
-it does not require re-recording the baseline. This concerns the general
-configuration only: YAML or TOML files read by adapters, the JSON baseline,
-JSONL run artifacts, and files owned by other tools retain their current
-formats and contracts.
+file before removing it; an explicit missing path is not redirected. Moving the
+general configuration without changing its parsed declarations leaves declaration
+fingerprints unchanged; it does not require re-recording the baseline. Changing
+a registry's declared `source` path is a declaration change, even when that
+source's data is unchanged, and changes its population fingerprint. The JSON
+baseline, JSONL run artifacts, and files owned by other tools retain their
+current formats and contracts.
+
+### Supporting registry sources
+
+`substitutions` and `bibliography` accept literal Yapyon mapping documents in
+`.yap` source files, independently of whether the general configuration is
+Yapyon or TOML. Other source filenames retain the legacy TOML reader. Deferred
+expressions are refused rather than evaluated, and malformed documents or shapes
+raise a configuration error naming the source file. References to `.yap` files
+are also recognized by the default claims and citation-provenance readers, just
+like TOML references; no project-specific suffix extension is needed.
+
+A spelling source contains a `words` mapping of forbidden to preferred spellings;
+a bare mapping of pairs is also supported, as it is in legacy TOML. A bibliography
+contains an `entry` list of mappings with `key`, `target`, `note`, and the optional
+`repository` and `confirmed` fields. Its optional `types` mapping declares project
+type codes. For example:
+
+```yapyon
+entry:
+  - key: "Pa0003"
+    target: "docs/design.md"
+    note: "the registry contract"
+```
+
+These reader-facing declarations remain under `docs/`: this project's spelling
+list is `docs/american-english.yap` and its sources are `docs/bibliography.yap`.
+Moving a supporting file requires updating its `source` pointer; no discovery or
+fallback silently substitutes a same-stem file. Sources still resolve relative to
+the project root, not the directory containing the general configuration.
+Adopter-facing `yaml-mapping` and `toml-value` adapters continue to read their
+native formats. The resource-list reader/writer retains its TOML contract.
 
 ---
 
@@ -254,7 +286,7 @@ case_sensitive = true
 name = "sources"
 kind = "bibliography"
 suffixes = [".md", ".py"]
-source = "docs/bibliography.toml"   # [[entry]]: key, target, note, repository,
+source = "docs/bibliography.yap"   # entry list: key, target, note, repository,
                                     # confirmed. An entry with `confirmed` is a
                                     # record, not a live pointer: the staleness
                                     # clock leaves it alone and `confirm`
@@ -666,8 +698,8 @@ which reads well for scalars and badly for a constructed object.
 | `yaml-mapping` | a YAML mapping file (`source`), optionally a `section` inside it — one key, or a list of keys to descend through | derived from the values |
 | `toml-value` | the **values** a TOML file declares at `path` — a scalar, or a flat list of them. Every other kind makes an identifier out of a *name*; this one makes it out of the value | derived from the values |
 | `code-patterns` | hand-declared `[[registry.entry]]` tables | declared |
-| `substitutions` | `[registry.words]` or an external `source` TOML | the forbidden spelling |
-| `bibliography` | `[[entry]]` tables in an external `source` TOML | none — a citation *accompanies* its target by default, so a target spelled beside its key is the readable half of a declared citation rather than a re-derivation of it |
+| `substitutions` | inline `words` or an external `.yap`/legacy TOML `source` mapping | the forbidden spelling |
+| `bibliography` | an `entry` list in an external `.yap` mapping, or legacy TOML `[[entry]]` tables | none — a citation *accompanies* its target by default, so a target spelled beside its key is the readable half of a declared citation rather than a re-derivation of it |
 | `import` | a registry class the project wrote, named as `target = "module:Class"` | whatever that class declares |
 
 **A `yaml-mapping` can compose identifiers out of two key levels.** A matrix — an arriving kind,
@@ -2356,7 +2388,7 @@ down, and the two shapes at the end are the findings that matter most.
 
   **What closed it** was not a decision to accept the residue. The ten unresolved were real
   citations of other projects' trees, absent from a clean clone; nine are now declared in
-  `docs/bibliography.toml` under the `Px`/`Cx` codes with the owning repository named, and the
+  `docs/bibliography.yap` under the `Px`/`Cx` codes with the owning repository named, and the
   tenth was not evidence at all. That is the *"reach that evidence some other way"* branch below,
   taken.
 

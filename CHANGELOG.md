@@ -13,8 +13,8 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 **New**
 
-- **General configuration can live directly in `.config/kinemata/general.yap`.** It is read as a
-  literal Yapyon record, without evaluating templates or format-level calls. Discovery searches
+- **General configuration can live directly in `.config/kinemata/general.yap` [0TS68QR-Pa].**
+  It is read as a literal Yapyon record, without evaluating templates or format-level calls. Discovery searches
   upward, preferring that path over a legacy TOML file at the same project level. A nearer
   project's configuration still wins over a parent's, and `-c/--config` still selects an explicit
   file. `kinemata init` writes the Yapyon starter; no empty TOML anchor is required.
@@ -22,6 +22,11 @@ carries the decision. A changelog repeating either becomes a second carrier and 
   entry point reads both files at that project level. A top-level section declared in both is
   refused with both locations rather than silently overridden. See
   `docs/introduction.md` [0TS5DHJ-Pa0004] § Configuration and migration.
+- **Spelling and bibliography sources accept literal `.yap` mapping documents.** Legacy TOML
+  sources remain supported, independently of the general configuration's format. This project's
+  reader-facing files are now `docs/american-english.yap` [0TS685Z-Pa] and
+  `docs/bibliography.yap` [0TS685Z-Pa]; source paths still resolve from the project root.
+  Deferred expressions are refused without evaluation.
 
 **Changed**
 
@@ -31,17 +36,21 @@ What an existing config sees on upgrading:
   also resolves project-relative paths from the project directory above `.config/` [0TS5DHJ-Pa], preserving
   existing baseline, ratchet and attestation locations. An explicitly selected custom Yapyon file
   outside that layout is standalone and uses its containing directory as its base.
-- **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration and attestations use the
-  record loader. Adopter-facing YAML/TOML adapters, the JSON baseline and JSONL run artifacts keep
-  their existing formats.
+- **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration, attestations and Yapyon
+  spelling/bibliography sources use the record loader. The `yaml-mapping` and `toml-value`
+  adapters, the JSON baseline and JSONL run artifacts keep their existing formats.
 
 **Fixed**
 
 - **Configuration validation errors identify the file supplying the section.** A section moved to
   Yapyon is no longer diagnosed as though it still lived in the legacy TOML file. Parse, read and
   decode failures are configuration errors rather than uncaught tracebacks.
-- **The source distribution includes the general Yapyon configuration.** Shipping only the old
-  anchor would have omitted the migrated policies.
+- **The source distribution includes the general Yapyon configuration and supporting sources.**
+  Shipping only the old anchor would have omitted the migrated policies.
+- **Malformed supporting-source shapes raise configuration errors naming their source.** A
+  non-mapping word list, a non-list bibliography or unreadable UTF-8 no longer leaks a traceback.
+- **Yapyon paths are recognized by the default claims and provenance readers.** Renaming a source
+  from TOML no longer hides a broken reference or drops its citation-provenance requirement.
 
 ## 0.9.0
 
@@ -59,8 +68,8 @@ What an existing config sees on upgrading:
   file, is refused (exit 2). An oracle the narrowed run executes still stalls it. A path argument
   still cannot narrow a write.
 - **A finding that is correct as written can be attested, with the reason.** One finding at a
-  time, in a hand-written yapyon file beside the config, `.config/kinemata/attestations.yap`.
-  An entry names the finding with a baseline record's own keys and **must say why the text is
+  time, in a hand-written yapyon file beside the config,
+  `.config/kinemata/attestations.yap` [0TS68QR-Pa]. An entry names the finding with a baseline record's own keys and **must say why the text is
   correct**. It never lapses; instead it **fails the run once its line is gone**, so it cannot
   outlive the text it vouched for, while one whose line is unchanged but that a run could not
   match (no git history to resolve a commit against, say) is reported as idle. Every gate that reads the baseline reads it, and

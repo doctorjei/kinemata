@@ -625,7 +625,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1578 tests**, and
+The companion guard is a number with an oracle. This suite is **1650 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 
@@ -845,9 +845,15 @@ suffixes = [".md"]           # per registry, so value registries stay off prose
 [[registry]]
 name = "spelling"
 kind = "substitutions"
-source = "docs/american-english.toml"   # dozens of pairs belong in a file
+source = "docs/american-english.yap"   # dozens of pairs belong in a file
 suffixes = [".md", ".py"]
 ```
+
+A `.yap` spelling source is a literal mapping document, usually with the pairs
+under `words`; a bare mapping also works. Legacy TOML sources remain supported.
+The source path stays relative to the project root, and deferred expressions are
+refused without evaluation. Bibliography sources support the same format choice;
+see [supporting registry sources](docs/introduction.md#supporting-registry-sources).
 
 These match as **prose**: comments and docstrings are exactly where a spelling
 matters, so they are not stripped. Inline code spans are, because a document

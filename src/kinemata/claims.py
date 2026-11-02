@@ -249,7 +249,7 @@ LINE_CLAIM = re.compile(r"^(?P<path>.+?):(?P<first>\d+)(?:-(?P<last>\d+))?$")
 #: Extensions that make a bare filename a claim about a file. Without an
 #: allowlist, ``config.data`` and ``system.agent`` read as filenames.
 #:
-#: **A closed list of fourteen is wrong for most repositories**, and silently:
+#: **A closed default list is wrong for most repositories**, and silently:
 #: an adopter's run on 2026-09-09 came back four claims of twenty-seven and
 #: looked nearly green on a repository whose only two content files are a
 #: container definition and a terminal multiplexer configuration -- cited five
@@ -260,9 +260,12 @@ LINE_CLAIM = re.compile(r"^(?P<path>.+?):(?P<first>\d+)(?:-(?P<last>\d+))?$")
 #: So a project may **extend** this through ``[claims] file_suffixes``. Extend
 #: rather than replace: the default set is not a preference this project holds,
 #: it is the floor below which the check reports nothing, and a knob that
-#: replaced it would let one added suffix silently turn off the other fourteen.
+#: replaced it would let one added suffix silently turn off the defaults.
+#:
+#: Yapyon belongs to that shared floor: migrating a declared source from TOML
+#: otherwise removed its references from both claims and provenance, silently.
 FILE_SUFFIXES = frozenset({
-    ".py", ".md", ".toml", ".yaml", ".yml", ".cfg", ".json", ".txt", ".sh",
+    ".py", ".md", ".toml", ".yap", ".yaml", ".yml", ".cfg", ".json", ".txt", ".sh",
     ".ini", ".rst", ".lock", ".in", ".mk",
 })
 

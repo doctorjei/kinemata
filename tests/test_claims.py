@@ -43,6 +43,32 @@ def test_a_path_that_does_not_exist_is_reported(tmp_path):
     assert broken(verify(tmp_path)) == {("path", "src/gone.py")}
 
 
+@pytest.mark.parametrize("suffix", [".toml", ".yap"])
+def test_config_source_paths_are_default_claims_and_missing_files_fail(tmp_path, capsys, suffix):
+    """A data-preserving rename must not remove a path from the claim population.
+
+    The supporting-source migration exposed this: TOML references were checked,
+    while the same references ending in Yapyon's suffix silently disappeared.
+    Exercise the shared extractor, verification and real command without any
+    project-specific suffix extension, then prove the existing-file control.
+    """
+    from kinemata.cli import main
+
+    target = f"docs/declarations{suffix}"
+    line = f"Read `{target}`.\n"
+    path_kind = next(kind for kind in CLAIM_KINDS if kind.name == "path")
+    assert list(path_kind.extract(line)) == [target]
+    write(tmp_path, "doc.md", line)
+    config = write(tmp_path, "kinemata.toml", '[claims]\nsuffixes = [".md"]\n')
+    assert broken(verify(tmp_path)) == {("path", target)}
+    assert main(["claims", "-c", str(config)]) == 1
+    assert target in capsys.readouterr().out
+
+    write(tmp_path, target, "declared: {}\n")
+    assert verify(tmp_path).broken == []
+    assert main(["claims", "-c", str(config)]) == 0
+
+
 def test_a_path_anchored_differently_still_resolves(tmp_path):
     """Documents anchor honestly in more than one way.
 

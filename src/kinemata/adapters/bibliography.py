@@ -340,6 +340,8 @@ class Bibliography(BaseRegistry):
                 f"{where} is not a table. An entry declares `key`, `target` "
                 "and `note`."
             )
+        if any(not isinstance(key, str) for key in record):
+            raise ValueError(f"{where}: keys must be strings")
         unknown = set(record) - ENTRY_KEYS
         if unknown:
             raise ValueError(

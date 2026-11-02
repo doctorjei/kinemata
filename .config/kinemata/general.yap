@@ -62,7 +62,7 @@ project:
 # citations of other people's repositories, real evidence that cannot resolve
 # here because those trees are gitignored corpora absent from a clean clone.
 #
-# Nine are now declared in `docs/bibliography.toml` under the `Px` and `Cx`
+# Nine are now declared in `docs/bibliography.yap` under the `Px` and `Cx`
 # codes, each naming the repository that owns it, so the sentence keeps its
 # readable target and the gate stops judging this tree for another's contents. The
 # tenth was not evidence at all -- `workset.yaml` is a filename that project's
@@ -464,11 +464,11 @@ registry:
 # Scoped to source, the changelog and the README. Tests intentionally use
 # British spellings as fixtures for the substitutions mechanism itself, so an
 # absence rule (every match is a finding) reading tests/ would name the
-# fixtures as violations. The data file `docs/american-english.toml` is
+# fixtures as violations. The data file `docs/american-english.yap` is
 # excluded because it carries the substitutions it would flag.
   - name: "spelling"
     kind: "substitutions"
-    source: "docs/american-english.toml"
+    source: "docs/american-english.yap"
     suffixes: [".md", ".py"]
     only: ["src/", "CHANGELOG.md", "README.md"]
 
@@ -495,7 +495,7 @@ registry:
     kind: "bibliography"
     closed: True
     suffixes: [".md", ".py"]
-    source: "docs/bibliography.toml"
+    source: "docs/bibliography.yap"
 
 # The version this tree declares, as an identifier rather than as a key's value.
 # One entry; the `[[parity]]` below is the whole reason it exists.

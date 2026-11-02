@@ -316,6 +316,10 @@ explicit decision, never by a maintainer noticing a gap.
 A data file per project, declared from that project's configuration by a registry kind — the same
 shape the word list already uses, and for the same reason its own header gives: a hand-maintained
 table inside a checker went stale silently while the check reported clean.
+This project's file is `docs/bibliography.yap` [0TS685Z-Pa]: a literal Yapyon mapping
+with an `entry` list and an optional `types` mapping. Legacy TOML sources remain readable;
+[the configuration reference](introduction.md#supporting-registry-sources) [0TS685Z-Pa0004]
+carries the format and path contract.
 
 Declaring it as a *registry* rather than loading it bespoke means the existing machinery applies
 unchanged: the contract, the projection that renders it budgeted and loadable on demand, the

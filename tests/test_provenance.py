@@ -454,6 +454,29 @@ def test_the_gate_fails_on_an_undated_citation(tmp_path, capsys):
     assert "provenance:path" in capsys.readouterr().out
 
 
+def test_a_yapyon_path_uses_shared_defaults_and_undated_provenance_fails(tmp_path, capsys):
+    """A renamed source still needs provenance; a missing suffix hid both sides.
+
+    No local file_suffixes setting repairs the shared contract. The path is
+    real, so the failed check is specifically its missing provenance, not a
+    broken-path finding. The ordinary inline stamp is the passing control.
+    """
+    target = "docs/declarations.yap"
+    line = f"Read `{target}`.\n"
+    config = project(tmp_path, line)
+    write(tmp_path, target, "declared: {}\n")
+    found = survey(tmp_path)
+    (seen,) = found.sightings
+    assert (seen.kind, seen.text, seen.dated) == ("path", target, False)
+    assert found.undated == (seen,)
+    assert main(["check", "-c", str(config)]) == 1
+    assert "provenance:path" in capsys.readouterr().out
+
+    write(tmp_path, "notes.md", f"Read `{target}` [{OLD}-Pa].\n")
+    assert only(survey(tmp_path)).dated
+    assert main(["check", "-c", str(config)]) == 0
+
+
 def test_the_gate_writes_nothing(tmp_path):
     """Section 7: the gate only ever reports. A check that rewrites the tree it
     is judging can make itself pass."""

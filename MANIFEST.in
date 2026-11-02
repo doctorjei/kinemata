@@ -17,6 +17,9 @@ include .config/kinemata/general.yap
 include .config/kinemata/attestations.yap
 include AIPOLICY.md
 include CHANGELOG.md
+# Reader-facing registry sources travel with the declared source pointers.
+include docs/american-english.yap
+include docs/bibliography.yap
 graft docs
 graft examples
 
