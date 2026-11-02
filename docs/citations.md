@@ -542,7 +542,7 @@ one somebody switches off — which is the failure the ratchet exists to prevent
 provenance = true                    # every citation carries a stamp
 stale_after = 7                      # days before the clock surfaces one; advisory
 suffixes = [".py", ".md"]            # where the policy reaches; defaults to the claims scope
-resources = "docs/resources.toml"    # documents dated in a list instead — §6.3
+resources = "docs/resources.yap"    # documents dated in a list instead — §6.3
 ```
 
 There is no list of exempt kinds, because §6 admits none.
@@ -587,13 +587,21 @@ reader has to learn to skip, in the very prose written to be read straight throu
 
 **So the document is declared in a list, and the list carries the date.**
 
-```toml
-# docs/resources.toml
-[[resource]]
-path = "README.md"
-confirmed = "2026-09-11"
-note = "the first page a reader sees"
+```yapyon
+# docs/resources.yap
+resource:
+  - path: "README.md"
+    confirmed: "2026-09-11"
+    note: "the first page a reader sees"
 ```
+
+This project's list is `docs/resources.yap` [0TS6A0Y-Pa]. Literal `.yap` lists and
+legacy TOML lists are both supported; the general configuration's format does not
+choose the supporting file's format. `kinemata confirm --write` edits only the
+intended dates, preserving comments and physical line endings. A stale old date
+or an unsafe insertion position is refused before writing. The
+[configuration reference](introduction.md#resource-lists-and-confirmation-writes) [0TS6A0Y-Pa0004]
+carries the read/write contract.
 
 Every citation in a declared document is dated by its entry. Nothing is exempted: a citation in a
 document that is neither stamped nor listed is the finding it was before, and a *new* user-facing

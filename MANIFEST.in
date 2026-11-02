@@ -20,6 +20,7 @@ include CHANGELOG.md
 # Reader-facing registry sources travel with the declared source pointers.
 include docs/american-english.yap
 include docs/bibliography.yap
+include docs/resources.yap
 graft docs
 graft examples
 

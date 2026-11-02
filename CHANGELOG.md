@@ -27,6 +27,10 @@ carries the decision. A changelog repeating either becomes a second carrier and 
   reader-facing files are now `docs/american-english.yap` [0TS685Z-Pa] and
   `docs/bibliography.yap` [0TS685Z-Pa]; source paths still resolve from the project root.
   Deferred expressions are refused without evaluation.
+- **Resource lists accept literal Yapyon with source-preserving confirmation writes.** Legacy TOML
+  sources remain supported. This project's list is `docs/resources.yap` [0TS6A0Y-Pa], with its
+  existing dates unchanged. Confirmation preserves comments, quoted keys, unrelated values and
+  physical line endings; unsafe insertions or stale old dates are refused before writing.
 
 **Changed**
 
@@ -37,7 +41,7 @@ What an existing config sees on upgrading:
   existing baseline, ratchet and attestation locations. An explicitly selected custom Yapyon file
   outside that layout is standalone and uses its containing directory as its base.
 - **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration, attestations and Yapyon
-  spelling/bibliography sources use the record loader. The `yaml-mapping` and `toml-value`
+  spelling/bibliography/resource sources use the record loader. The `yaml-mapping` and `toml-value`
   adapters, the JSON baseline and JSONL run artifacts keep their existing formats.
 
 **Fixed**

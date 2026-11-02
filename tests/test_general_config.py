@@ -181,7 +181,7 @@ def test_this_repositorys_citations_section_is_the_general_record():
     assert document["citations"] == {
         "provenance": True,
         "suffixes": [".py", ".md"],
-        "resources": "docs/resources.toml",
+        "resources": "docs/resources.yap",
     }
 
     settings = load(general)

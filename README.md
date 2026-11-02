@@ -233,6 +233,10 @@ kinemata confirm     # the only command that writes. Dry run by default;
                      # documents which cannot carry a stamp themselves.
 ```
 
+Resource lists support literal Yapyon and legacy TOML. The
+[resource confirmation contract](docs/introduction.md#resource-lists-and-confirmation-writes)
+describes source-preserving writes and their safety refusals.
+
 A config found by walking **up** from the working directory says so on stderr.
 The walk is convenience in one place and a leak in another — a role meant to see
 one subtree picks up its parent's config and everything that config points at —
@@ -625,7 +629,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1660 tests**, and
+The companion guard is a number with an oracle. This suite is **1763 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

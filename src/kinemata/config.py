@@ -1671,18 +1671,17 @@ def _resources(
     if not source.is_file():
         raise ConfigError(f"{path}: [citations] resources: no such file: {source}")
     try:
-        document = tomllib.loads(source.read_text())
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(
-            f"{path}: [citations] resources: cannot read {source}: {exc}"
-        ) from exc
-    _reject_unknown(document, RESOURCE_FILE_KEYS, f"{path}: {declared}")
+        document = _read_mapping(source)
+    except ConfigError as exc:
+        raise ConfigError(f"{path}: [citations] resources: {exc}") from exc
+    _reject_unknown(document, RESOURCE_FILE_KEYS, f"{path}: {source}")
+    records = document.get(RESOURCE_TABLE, [])
+    if not isinstance(records, list):
+        raise ConfigError(f"{path}: {source}: {RESOURCE_TABLE} is a list of tables")
     try:
-        listed = declared_resources(
-            document.get(RESOURCE_TABLE, ()), root=root, where=str(declared)
-        )
+        listed = declared_resources(records, root=root, where=str(source))
     except ResourceError as exc:
-        raise ConfigError(str(exc)) from exc
+        raise ConfigError(f"{path}: {exc}") from exc
 
     for resource in listed:
         suffix = PurePosixPath(resource.path).suffix

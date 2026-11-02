@@ -122,7 +122,35 @@ Moving a supporting file requires updating its `source` pointer; no discovery or
 fallback silently substitutes a same-stem file. Sources still resolve relative to
 the project root, not the directory containing the general configuration.
 Adopter-facing `yaml-mapping` and `toml-value` adapters continue to read their
-native formats. The resource-list reader/writer retains its TOML contract.
+native formats.
+
+### Resource lists and confirmation writes
+
+`citations.resources` names a reader-facing resource list, relative to the project
+root. A `.yap` source is a literal mapping with a `resource` list; other filenames
+retain the legacy TOML reader and line writer. This project's list is
+`docs/resources.yap`. Changing its format or pointer does not confirm anything
+or renew a date. Legacy TOML fixtures and configurations remain supported.
+
+```yapyon
+resource:
+  - path: "README.md"
+    confirmed: "2026-09-15"
+    note: "the first page a reader sees"
+```
+
+`kinemata confirm` is read-only unless given `--write`. The Yapyon writer preserves
+comments, quoted keys, unrelated values, resource order and physical line endings,
+including CRLF. An ordinary date retains its quote/prefix spelling; an escaped
+date may be respelled as a fresh literal. A first date is inserted beneath a block
+entry's path or inside a flow mapping. No whole-document serializer is used.
+
+A removed or changed old date, an ambiguous entry, or a layout whose insertion
+position cannot be established safely is refused before writing. The prospective
+Yapyon record is reparsed and checked against the intended date changes and
+otherwise unchanged typed, ordered data. A stale plan must be rechecked, not
+forced through. The legacy TOML route also refuses a removed old date and reparses
+its prospective output before writing.
 
 ---
 
@@ -306,7 +334,7 @@ suffixes = [".py", ".md"]          # where the policy reaches. Defaults to the
                                    # claims scope; narrow it to keep stamps out
                                    # of user-facing prose while still checking
                                    # that prose for dead paths
-resources = "docs/resources.toml"  # documents dated in a list rather than in
+resources = "docs/resources.yap"  # documents dated in a list rather than in
                                    # their own prose. [[resource]]: path, note,
                                    # confirmed. Every citation in a listed
                                    # document is dated by its entry; an entry

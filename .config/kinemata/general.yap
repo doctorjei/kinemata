@@ -136,7 +136,7 @@ citations:
   suffixes:
     - ".py"
     - ".md"
-  resources: "docs/resources.toml"
+  resources: "docs/resources.yap"
 
 # A value in prose, and the command that settles it. Opt-in, because settling
 # it means running a command named in a config file -- a trust decision worth

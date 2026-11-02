@@ -15,8 +15,8 @@ tightly and stated here rather than left to be inferred:
   A check that rewrites the tree it is judging can make itself pass, which is
   the failure this project exists to catch.
 * **An explicit command writes.** :func:`plan` is read-only and is what the
-  command does unless asked for more; :func:`apply` is the only thing here that
-  touches a file, and only ``kinemata confirm --write`` reaches it.
+  command does unless asked for more; :func:`apply` and :func:`redate` are the
+  writing boundaries, and only ``kinemata confirm --write`` reaches them.
 * **Only what this run confirmed.** A stamp records a check that happened, never
   one that should have. A citation the run could not settle keeps the date it
   has -- and is named in the report, because a silent skip would leave a reader
@@ -58,16 +58,21 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Sequence
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+
+import yapyon
 
 from . import stamps
 from .adapters.bibliography import (
     EXTERNAL,
     INTERPRETED,
     Bibliography,
+    confirmed_date,
     undeclared_key,
 )
 from .bypass import _walk, git_ignored
@@ -89,9 +94,9 @@ from .resources import RESOURCE_TABLE, Resource
 class ConfirmError(Exception):
     """A write that cannot be made safely, refused rather than made anyway.
 
-    Raised only from :func:`apply`, and only when the document no longer looks
-    the way the plan read it. Writing regardless would put a date on text
-    nothing in this run examined.
+    Raised by :func:`apply` or :func:`redate` when the source no longer looks
+    the way the plan read it, or a safe edit cannot be established. Writing
+    regardless would put a date on text nothing in this run examined.
     """
 
 
@@ -800,20 +805,41 @@ def redate(listing: Listing) -> int:
     That is the whole point of the list -- the date moves and the prose does
     not.
 
-    An entry that already carries a date has its ten date characters replaced
-    in place, the same fixed-width edit :func:`apply` makes to a stamp. An entry
-    that carries none has one line inserted directly under its ``path``, at that
-    line's indentation. Insertion is admitted here and refused in prose for a
-    reason that is not squeamishness: this file is a list the tool maintains,
-    and a document is somebody's writing.
+    The legacy TOML line editor keeps its date replacement/insertion spelling.
+    Yapyon uses public literal spans: a date's literal alone is replaced, or a
+    first date is inserted beneath a block path or inside a flow mapping. No
+    whole-file serializer can preserve the comments and layout that belong to
+    the reader. Insertion is admitted here and refused in prose because this
+    file is a list the tool maintains, and a document is somebody's writing.
 
-    Refuses when an entry cannot be found, or when its ``confirmed`` line is not
-    one this function wrote. Searching for where the entry went is the guess
-    this module does not make.
+    A missing/changed old date or an unlocatable literal refuses before any
+    write. The full prospective literal document must reparse to exactly
+    the intended dates and otherwise unchanged typed, ordered data.
     """
     source = listing.source
-    original = source.read_bytes()
-    text = original.decode("utf-8")
+    if not listing.writes:
+        return 0
+    try:
+        original = source.read_bytes()
+        text = original.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ConfirmError(f"cannot read {source}: {exc}") from exc
+    updated = (_yapyon_redated(listing, text) if source.suffix == ".yap"
+               else _toml_redated(listing, text)).encode("utf-8")
+    if updated == original:
+        return 0
+    try:
+        if source.read_bytes() != original:
+            raise ConfirmError(f"{source} changed during the edit. Nothing was written; run again.")
+        source.write_bytes(updated)
+    except OSError as exc:
+        raise ConfirmError(f"cannot write {source}: {exc}") from exc
+    return len(listing.writes)
+
+
+def _toml_redated(listing: Listing, text: str) -> str:
+    """The legacy line editor, retaining its source spelling and insertion rule."""
+    source = listing.source
     lines = text.splitlines(keepends=True)
     spans = _blocks(lines)
 
@@ -855,16 +881,217 @@ def redate(listing: Listing) -> int:
                 )
             lines.insert(*_inserted(lines, span, dating))
 
-    updated_text = "".join(lines)
+    updated = "".join(lines)
     try:
-        tomllib.loads(updated_text)
+        tomllib.loads(updated)
     except tomllib.TOMLDecodeError as exc:
         raise ConfirmError(f"{source}: edited TOML resource list does not parse: {exc}") from exc
-    updated = updated_text.encode("utf-8")
-    if updated == original:
-        return 0
-    source.write_bytes(updated)
-    return len(listing.writes)
+    return updated
+
+
+@dataclass(frozen=True)
+class _LiteralSource:
+    """Public parser positions mapped back to the file's physical newlines.
+
+    The loader sees universal newlines, while a writer must keep CRLF and CR.
+    ``splitlines`` is not the inverse: it also splits Unicode separators inside
+    literals, which would move every later public position onto the wrong line.
+    """
+
+    source: Path
+    text: str
+    normalized: str
+    physical: tuple[int, ...]
+    logical: tuple[int, ...]
+
+    @classmethod
+    def read(cls, source: Path, text: str) -> _LiteralSource:
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        return cls(
+            source, text, normalized,
+            (0, *(match.end() for match in re.finditer(r"\r\n|\r|\n", text))),
+            (0, *(match.end() for match in re.finditer("\n", normalized))),
+        )
+
+    def physical_offset(self, offset: int) -> int:
+        if not 0 <= offset <= len(self.normalized):
+            raise ConfirmError(f"{self.source}: invalid literal position; nothing was written")
+        line = bisect_right(self.logical, offset) - 1
+        return self.physical[line] + offset - self.logical[line]
+
+    def offset(self, handle: yapyon.Handle) -> int:
+        _, line, column = handle.where
+        if not 1 <= line <= len(self.logical):
+            raise ConfirmError(f"{self.source}: missing literal position; nothing was written")
+        return self.logical[line - 1] + column
+
+    def span(self, handle: yapyon.Handle) -> tuple[int, int]:
+        start, lexeme = self.offset(handle), handle.lexeme
+        if lexeme is None or self.normalized[start:start + len(lexeme)] != lexeme:
+            raise ConfirmError(
+                f"{self.source}: cannot locate the original literal; nothing was written"
+            )
+        return self.physical_offset(start), self.physical_offset(start + len(lexeme))
+
+
+def _same_literal_data(left: object, right: object) -> bool:
+    """Typed data and order, not JSON normalization or bool/int coercive equality.
+
+    Loaded mappings are dict subclasses carrying key-spelling provenance. That
+    is not data; key/scalar types and the order of the actual keys still are.
+    Parity's JSON comparison cannot preserve all Yapyon scalar types here.
+    """
+    if isinstance(left, Mapping):
+        return (isinstance(right, Mapping) and len(left) == len(right)
+                and all(_same_literal_data(a, b) and _same_literal_data(left[a], right[b])
+                        for a, b in zip(left, right, strict=True)))
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _same_literal_data(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
+def _yapyon_insertion(
+    source: _LiteralSource, record: yapyon.Handle, literal: str
+) -> tuple[int, int, str, bool]:
+    """Insert a field using public locations, never a second Yapyon parser.
+
+    A flow mapping starts at its opening brace. For block mappings the path's
+    key/value spellings must identify a complete physical field before a new
+    line is admitted; a layout this cannot establish is refused, not guessed.
+    """
+    start = source.physical_offset(source.offset(record))
+    if source.text[start:start + 1] == "{":
+        return start + 1, start + 1, f"confirmed: {literal}, ", True
+
+    path = record["path"]
+    begin, end = source.span(path)
+    _, line, _ = path.where
+    prefix = source.text[source.physical[line - 1]:begin]
+    key = path.key_lexeme()
+    written = re.fullmatch(
+        r"[ ]*(?:-[ ]+)?(?P<key>" + re.escape(key or "") + r")[ ]*:[ ]*", prefix
+    ) if key else None
+    if written is None:
+        raise ConfirmError(
+            f"{source.source}: cannot safely insert a date beneath the path field; "
+            "nothing was written"
+        )
+    indent = " " * written.start("key")
+    final_line = bisect_right(source.physical, end) - 1
+    line_end = (source.physical[final_line + 1] if final_line + 1 < len(source.physical)
+                else len(source.text))
+    tail = source.text[end:line_end]
+    ending = re.search(r"\r\n|\r|\n", tail)
+    after = tail[:ending.start()] if ending else tail
+    if re.fullmatch(r"[ \t]*(?:#[^\r\n]*)?", after) is None:
+        raise ConfirmError(
+            f"{source.source}: path is not a complete block field; nothing was written"
+        )
+    if ending:
+        newline = ending.group()
+        return line_end, line_end, f"{indent}confirmed: {literal}{newline}", False
+    previous_ending = re.search(r"\r\n|\r|\n", source.text)
+    newline = previous_ending.group() if previous_ending else "\n"
+    return line_end, line_end, f"{newline}{indent}confirmed: {literal}", False
+
+
+def _yapyon_redated(listing: Listing, text: str) -> str:
+    """Surgical edits to literal records, checked before the common write site.
+
+    ``Tree.to_source`` drops comments/layout, so it cannot write a resource
+    list. Public handles instead give the exact original literal's span and
+    mapping/key positions; ``dumps`` spells only the fresh date scalar. Literal
+    loading runs before tree inspection, and neither route resolves expressions.
+    """
+    source = _LiteralSource.read(listing.source, text)
+    try:
+        document = yapyon.loads_record(source.normalized, source=str(listing.source))
+        tree = yapyon.parse(source.normalized, source=str(listing.source))
+    except yapyon.AkanError as exc:
+        raise ConfirmError(f"{listing.source}: not a literal Yapyon resource list: {exc}") from exc
+    if not isinstance(document, dict) or set(document) != {RESOURCE_TABLE}:
+        raise ConfirmError(
+            f"{listing.source}: expected a {RESOURCE_TABLE} list; nothing was written"
+        )
+    records = document[RESOURCE_TABLE]
+    if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+        raise ConfirmError(
+            f"{listing.source}: resources are a list of mappings; nothing was written"
+        )
+    by_path: dict[str, int] = {}
+    for index, row in enumerate(records):
+        path = PurePosixPath(str(row.get("path", "")).strip()).as_posix()
+        if path in by_path:
+            raise ConfirmError(f"{listing.source}: duplicate resource {path}; nothing was written")
+        by_path[path] = index
+    if len({item.path for item in listing.writes}) != len(listing.writes):
+        raise ConfirmError(f"{listing.source}: duplicate planned resource; nothing was written")
+
+    expected = deepcopy(document)
+    edits: list[tuple[int, int, str]] = []
+    for item in listing.writes:
+        if item.path not in by_path:
+            raise ConfirmError(
+                f"{listing.source}: no resource entry declares {item.path}; nothing was written"
+            )
+        index = by_path[item.path]
+        row, handle = records[index], tree[RESOURCE_TABLE][index]
+        where = f"{listing.source}: {item.path}"
+        try:
+            old = (confirmed_date(row["confirmed"], where).isoformat()
+                   if row.get("confirmed") else "")
+            new = confirmed_date(item.new, where).isoformat()
+        except ValueError as exc:
+            raise ConfirmError(f"{where}: {exc}; nothing was written") from exc
+        if old != item.old:
+            raise ConfirmError(
+                f"{where} no longer reads the way it did when this run examined it. "
+                "Nothing was written; run the check again."
+            )
+        literal = yapyon.dumps(new).removesuffix("\n")
+        if "confirmed" in row:
+            current = handle["confirmed"]
+            begin, end = source.span(current)
+            # An ordinary ISO date keeps its quote/prefix spelling, including
+            # single quotes and raw/triple strings. Escaped date spellings need
+            # the public scalar writer instead; the full reparse proves either
+            # edit changed the value and nothing else.
+            if old and isinstance(current.value, str) and current.lexeme.count(old) == 1:
+                literal = current.lexeme.replace(old, new, 1)
+            edits.append((begin, end, literal))
+            expected[RESOURCE_TABLE][index]["confirmed"] = new
+        else:
+            begin, end, addition, flow = _yapyon_insertion(source, handle, literal)
+            edits.append((begin, end, addition))
+            ordered = [("confirmed", new)] if flow else []
+            for key, value in row.items():
+                ordered.append((key, value))
+                if key == "path" and not flow:
+                    ordered.append(("confirmed", new))
+            expected[RESOURCE_TABLE][index] = dict(ordered)
+
+    updated, previous = text, len(text) + 1
+    for begin, end, addition in sorted(edits, reverse=True):
+        if not 0 <= begin <= end <= len(text) or end > previous:
+            raise ConfirmError(f"{listing.source}: overlapping source edits; nothing was written")
+        updated = updated[:begin] + addition + updated[end:]
+        previous = begin
+    try:
+        parsed = yapyon.loads_record(
+            _LiteralSource.read(listing.source, updated).normalized, source=str(listing.source)
+        )
+    except yapyon.AkanError as exc:
+        raise ConfirmError(f"{listing.source}: edited resource list does not parse: {exc}") from exc
+    if not _same_literal_data(expected, parsed):
+        raise ConfirmError(
+            f"{listing.source}: edited resource data differs from the planned dates; "
+            "nothing was written"
+        )
+    return updated
 
 
 def _inserted(
@@ -892,8 +1119,8 @@ def _inserted(
 def apply(made: Plan) -> tuple[tuple[str, int], ...]:
     """Write the confirmations in ``made``, and report what each file received.
 
-    **The only function in this module that touches a file.** It writes the
-    seven timestamp characters of the citations the plan confirmed, and nothing
+    **The prose-writing boundary.** It writes the seven timestamp characters of
+    the citations the plan confirmed, and nothing
     else: the replacement is the same width as what it replaces, so no offset
     later in the line moves and no byte outside those seven is rewritten. A file
     whose bytes would not change is not written at all.

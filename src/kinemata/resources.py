@@ -10,10 +10,10 @@ with it.
 **This is the other answer, and it keeps both.** A document that cannot carry a
 stamp is declared here, and its entry carries the date instead::
 
-    [[resource]]
-    path = "README.md"
-    note = "the project's front page"
-    confirmed = "2026-09-11"
+    resource:
+      - path: "README.md"
+        note: "the project's front page"
+        confirmed: "2026-09-11"
 
     the entry     when every citation in that document was verified
     the document  the citations themselves, written plainly
@@ -180,7 +180,7 @@ def declared(
         raise ResourceError(
             f"{where} declares no resources. A list with nothing in it dates no "
             "citation while reading in the config as though the policy had been "
-            f"answered -- remove the declaration or write a [[{RESOURCE_TABLE}]]."
+            f"answered -- remove the declaration or write a {RESOURCE_TABLE} entry."
         )
     return tuple(built)
 
