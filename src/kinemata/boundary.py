@@ -19,10 +19,13 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
+import yapyon
+
 from .bypass import _walk as _project_files
 from .exclusion import excluded
 
-RATCHET_DIRECTORY = Path(".kinemata") / "ratchets"
+RATCHET_DIRECTORY = Path(".config") / "kinemata" / "ratchets"
+LEGACY_RATCHET_DIRECTORY = Path(".kinemata") / "ratchets"
 #: 2 keys a finding by its enclosing scope rather than its line, and carries a
 #: multiplicity per key. Version 1 was unreleased and is refused rather than
 #: migrated: its records are keyed on line numbers, which is the defect.
@@ -77,7 +80,25 @@ class Boundary:
         return _fingerprint(declared)
 
     def artifact_path(self, root: Path) -> Path:
-        return root / RATCHET_DIRECTORY / f"{self.name}.json"
+        """The canonical write destination, whether or not it exists yet."""
+        return root / RATCHET_DIRECTORY / f"{self.name}.yap"
+
+    def artifact_paths(self, root: Path) -> tuple[Path, Path]:
+        """This owner's canonical and legacy managed paths, never another rule's."""
+        return (self.artifact_path(root),
+                root / LEGACY_RATCHET_DIRECTORY / f"{self.name}.json")
+
+    def resolve_artifact(self, root: Path) -> Path:
+        """Read either owner without migration, refusing an ambiguous transition."""
+        paths = self.artifact_paths(root)
+        present = [path for path in paths if path.exists() or path.is_symlink()]
+        if len(present) > 1:
+            raise BoundaryError(
+                f"duplicate boundary ratchet owners for {self.name!r}: {paths[0]} "
+                f"and {paths[1]}. Verify the conversion and remove the old owner "
+                "deliberately; neither file has been selected or changed."
+            )
+        return present[0] if present else paths[0]
 
 
 @dataclass(frozen=True)
@@ -229,6 +250,18 @@ class Artifact:
     #: increase instead of an indistinguishable duplicate -- the same reason
     #: :class:`kinemata.baseline.Accepted` carries a ``count``.
     findings: Mapping[str, int]
+
+    def document(self) -> dict[str, object]:
+        """Literal persistence only; semantic and finding hashes remain canonical JSON."""
+        return {
+            "version": RATCHET_VERSION,
+            "owner": self.owner,
+            "kind": self.kind,
+            "rule": self.rule,
+            "files": list(self.files),
+            "until": self.until.isoformat(),
+            "findings": dict(sorted(self.findings.items())),
+        }
 
     def validate(self, boundary: Boundary) -> None:
         if self.owner != boundary.name:
@@ -637,12 +670,19 @@ def split_findings(
 
 
 def load_artifact(path: Path) -> Artifact:
-    """Read one evidence file strictly; a damaged ratchet is never empty."""
+    """Read literal Yapyon or legacy JSON v2, without changing either file."""
     try:
-        raw = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+        text = path.read_text(encoding="utf-8")
+        raw = (yapyon.loads_record(text, source=str(path))
+               if path.suffix == ".yap" else json.loads(text))
+    except (OSError, UnicodeError, json.JSONDecodeError, yapyon.AkanError) as exc:
         raise BoundaryError(f"cannot read boundary ratchet {path}: {exc}") from exc
-    if not isinstance(raw, dict) or raw.get("version") != RATCHET_VERSION:
+    return _artifact_record(path, raw)
+
+
+def _artifact_record(path: Path, raw: object) -> Artifact:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int
+            or raw.get("version") != RATCHET_VERSION):
         raise BoundaryError(
             f"{path}: boundary ratchet schema {_shown_version(raw)!r} "
             f"is not version {RATCHET_VERSION}; re-record it rather than editing by hand"
@@ -668,6 +708,62 @@ def load_artifact(path: Path) -> Artifact:
     )
 
 
+def writable_artifact(path: Path) -> None:
+    """An explicit legacy transition, never new syntax under an old suffix."""
+    if path.suffix != ".yap":
+        raise BoundaryError(
+            f"{path}: legacy JSON boundary ratchets are read-only. Convert explicitly "
+            "with migrate_artifact(old_path, new_yap_path), verify it, then remove "
+            "the legacy owner. See docs/introduction.md, Boundary ratchet migration. "
+            "No file was changed."
+        )
+
+
+def _write_artifact(path: Path, artifact: Artifact, *, exclusive: bool = False) -> None:
+    writable_artifact(path)
+    document = artifact.document()
+    try:
+        text = yapyon.dumps(document)
+        parsed = yapyon.loads_record(text, source=str(path))
+        if parsed != document or _artifact_record(path, parsed) != artifact:
+            raise BoundaryError(f"{path}: refusing a lossy boundary ratchet serialization")
+    except yapyon.AkanError as exc:
+        raise BoundaryError(f"{path}: cannot serialize boundary ratchet: {exc}") from exc
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if exclusive:
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(text)
+        else:
+            path.write_text(text, encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise BoundaryError(f"cannot write boundary ratchet {path}: {exc}") from exc
+
+
+def migrate_artifact(source: Path, destination: Path) -> Artifact:
+    """Explicit verified conversion, preserving even an expired rule's exact decision.
+
+    The source is never deleted, and an existing destination is never replaced.
+    Ordinary discovery refuses the two-owner interval until the operator verifies
+    and removes the old file. No rule or finding fingerprint is re-derived here.
+    """
+    if source.suffix == ".yap":
+        raise BoundaryError(f"{source}: already a Yapyon boundary ratchet")
+    try:
+        before = source.read_bytes()
+        artifact = load_artifact(source)
+        _write_artifact(destination, artifact, exclusive=True)
+        verified = load_artifact(destination)
+        if verified != artifact or source.read_bytes() != before:
+            raise BoundaryError(
+                f"{source}: migration verification failed; the legacy owner was not "
+                "removed. Inspect both files before proceeding."
+            )
+    except (OSError, UnicodeError) as exc:
+        raise BoundaryError(f"cannot migrate boundary ratchet {source}: {exc}") from exc
+    return verified
+
+
 def save_artifact(path: Path, result: BoundaryResult, findings: Iterable[Finding]) -> Artifact:
     """Write this rule's artifact and no other file or global baseline."""
     boundary = result.rule
@@ -681,45 +777,50 @@ def save_artifact(path: Path, result: BoundaryResult, findings: Iterable[Finding
         until=boundary.ratchet.until,
         findings=_tally(findings),
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "version": RATCHET_VERSION,
-        "owner": artifact.owner,
-        "kind": artifact.kind,
-        "rule": artifact.rule,
-        "files": list(artifact.files),
-        "until": artifact.until.isoformat(),
-        "findings": dict(sorted(artifact.findings.items())),
-    }, indent=2) + "\n")
+    _write_artifact(path, artifact)
     return artifact
 
 
 def inventory(root: Path, boundaries: Iterable[Boundary]) -> tuple[str, ...]:
-    """Reject unmanaged, malformed, or wrong-owner sidecars on every full run."""
+    """Audit both transition directories; no malformed or second owner is hidden."""
     declared = {rule.name: rule for rule in boundaries if rule.ratchet is not None}
-    directory = root / RATCHET_DIRECTORY
-    if not directory.exists():
-        return ()
-    if not directory.is_dir():
-        return (f"{directory}: ratchet directory is not a directory",)
+    seen: dict[str, Path] = {}
     errors: list[str] = []
-    for path in sorted(directory.iterdir()):
-        if not path.is_file() or path.suffix != ".json":
-            errors.append(f"{path}: unmanaged boundary ratchet artifact")
+    for directory in (root / RATCHET_DIRECTORY, root / LEGACY_RATCHET_DIRECTORY):
+        if not directory.exists() and not directory.is_symlink():
+            continue
+        if not directory.is_dir():
+            errors.append(f"{directory}: ratchet directory is not a directory")
             continue
         try:
-            artifact = load_artifact(path)
-        except BoundaryError as exc:
-            errors.append(str(exc))
+            paths = sorted(directory.iterdir())
+        except OSError as exc:
+            errors.append(f"{directory}: cannot inventory boundary ratchets: {exc}")
             continue
-        rule = declared.get(artifact.owner)
-        if rule is None:
-            errors.append(f"{path}: orphaned boundary ratchet for {artifact.owner!r}")
-            continue
-        if path != rule.artifact_path(root):
-            errors.append(
-                f"{path}: boundary ratchet owner {artifact.owner!r} has the wrong managed path"
-            )
+        for path in paths:
+            if not path.is_file() or path.suffix not in (".json", ".yap"):
+                errors.append(f"{path}: unmanaged boundary ratchet artifact")
+                continue
+            try:
+                artifact = load_artifact(path)
+            except BoundaryError as exc:
+                errors.append(str(exc))
+                continue
+            if artifact.owner in seen:
+                errors.append(
+                    f"{path}: duplicate boundary ratchet owner {artifact.owner!r}; "
+                    f"also owned by {seen[artifact.owner]}"
+                )
+            else:
+                seen[artifact.owner] = path
+            rule = declared.get(artifact.owner)
+            if rule is None:
+                errors.append(f"{path}: orphaned boundary ratchet for {artifact.owner!r}")
+                continue
+            if path not in rule.artifact_paths(root):
+                errors.append(
+                    f"{path}: boundary ratchet owner {artifact.owner!r} has the wrong managed path"
+                )
     return tuple(errors)
 
 

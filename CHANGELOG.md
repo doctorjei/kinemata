@@ -48,6 +48,13 @@ What an existing config sees on upgrading:
   Coexisting canonical/legacy owners refuse instead of selecting one, and explicit relocated
   paths remain meaningful without writing Yapyon under a JSON suffix. Both resolved locations
   stay out of source scans. See **Baseline migration** in `docs/introduction.md` [0TS69ZV-Pa0004].
+- **Rule-owned boundary ratchets write literal Yapyon at
+  :shown:`.config/kinemata/ratchets/<rule>.yap`.** Legacy JSON remains readable, but a selected
+  legacy writer refuses with an explicit verified conversion path. Artifact version 2, policy
+  and finding hashes (canonical JSON inputs), file populations, counts and per-rule expiry are
+  unchanged. Full runs inventory both directories for malformed, unmanaged, orphaned,
+  duplicate-owner and wrong-path artifacts; canonical failures never fall back to legacy.
+  Each writer still touches one rule alone and refuses blocked, vacuous or unjudged scans.
 - **TOML-only configurations remain supported with the same path base.** A canonical Yapyon config
   also resolves project-relative paths from the project directory above `.config/` [0TS5DHJ-Pa], preserving
   existing baseline, ratchet and attestation locations. An explicitly selected custom Yapyon file

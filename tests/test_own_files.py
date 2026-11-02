@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import textwrap
 
+import pytest
+
 from kinemata.cli import main
 
 CONFIG = """
@@ -71,11 +73,15 @@ def test_a_relocated_baseline_is_recognized_where_it_went(tmp_path, capsys):
     assert "state/accepted.yap:" not in out
 
 
-def test_the_ratchet_directory_is_not_scanned(tmp_path, capsys):
+@pytest.mark.parametrize("directory,filename", [
+    (".kinemata/ratchets", "layers.json"),
+    (".config/kinemata/ratchets", "layers.yap"),
+])
+def test_the_ratchet_directory_is_not_scanned(tmp_path, capsys, directory, filename):
     config = project(tmp_path)
-    ratchets = tmp_path / ".kinemata" / "ratchets"
+    ratchets = tmp_path / directory
     ratchets.mkdir(parents=True)
-    (ratchets / "layers.json").write_text('{"text": "frobnicate"}\n')
+    (ratchets / filename).write_text('{"text": "frobnicate"}\n')
     status, out = run(capsys, "check", "-c", config)
     assert status == 0, out
 

@@ -69,6 +69,7 @@ from .attestations import load as load_attestations
 from .baseline import BASELINE_NAME, LEGACY_BASELINE_NAME, BaselineError, baseline_path
 from .boundary import (
     BOUNDARY_KINDS,
+    LEGACY_RATCHET_DIRECTORY,
     RATCHET_DIRECTORY,
     TYPE_CHECKING_POLICIES,
     Boundary,
@@ -292,7 +293,7 @@ class Settings:
     #: in this file already carries.
     probes: tuple[Probe, ...] = ()
     #: Static import-layer and call-home policies, each independent of the
-    #: project-wide baseline. Their optional ratchets live under :shown:`.kinemata/`.
+    #: project-wide baseline. Canonical and legacy ratchet directories are both excluded.
     boundaries: tuple[Boundary, ...] = ()
     #: Each ``[[registry]]`` and ``[[probe]]`` table's fingerprint, by
     #: coverage source. The coverage lock compares these with the ones it
@@ -1561,7 +1562,7 @@ def load(path: str | Path) -> Settings:
         root,
         (*config_paths, baseline, *alternate_baselines,
          root / BASELINE_NAME, root / LEGACY_BASELINE_NAME,
-         root / RATCHET_DIRECTORY, attestations_path),
+         root / RATCHET_DIRECTORY, root / LEGACY_RATCHET_DIRECTORY, attestations_path),
     )
     exclude = declared_exclude + git_ignored(root) + own_files
     claim_suffixes = _strings(

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import textwrap
 
 import pytest
+import yapyon
 
 from kinemata.boundary import inventory, survey
 from kinemata.cli import main
@@ -233,8 +233,8 @@ def test_a_second_occurrence_in_one_scope_is_an_increase_not_a_duplicate(tmp_pat
         """)
     assert main(["boundary", "-c", str(cfg)]) == 1
     assert main(["boundary", "-c", str(cfg), "--rule", "layer", "--record"]) == 0
-    recorded = json.loads(
-        (tmp_path / ".kinemata/ratchets/layer.json").read_text()
+    recorded = yapyon.loads_record(
+        (tmp_path / ".config/kinemata/ratchets/layer.yap").read_text()
     )["findings"]
     assert len(recorded) == 1
     assert list(recorded.values()) == [2]      # one key, counted twice
@@ -264,11 +264,11 @@ def test_prune_consumes_counts_and_never_accepts_an_increase(tmp_path, capsys, r
     write(tmp_path, "pkg/m.py", source * 2)
     cfg = config(tmp_path, RULE.format(extra="", until="2099-01-01"))
     sidecar = _recorded(tmp_path, cfg, capsys)
-    before = json.loads(sidecar.read_text())
+    before = yapyon.loads_record(sidecar.read_text())
 
     write(tmp_path, "pkg/m.py", source * remaining)
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--prune"]) == 0
-    after = json.loads(sidecar.read_text())
+    after = yapyon.loads_record(sidecar.read_text())
     assert list(after["findings"].values()) == [min(2, remaining)]
     assert after["until"] == before["until"]
     assert main(["boundary", "-c", str(cfg)]) == (1 if remaining > 2 else 0)
@@ -287,8 +287,8 @@ def test_the_same_import_in_two_functions_is_two_sites(tmp_path):
         """)
     assert main(["boundary", "-c", str(cfg)]) == 1
     assert main(["boundary", "-c", str(cfg), "--rule", "layer", "--record"]) == 0
-    recorded = json.loads(
-        (tmp_path / ".kinemata/ratchets/layer.json").read_text()
+    recorded = yapyon.loads_record(
+        (tmp_path / ".config/kinemata/ratchets/layer.yap").read_text()
     )["findings"]
     assert sorted(recorded.values()) == [1, 1]  # each keyed on its own function
 
@@ -327,7 +327,7 @@ def _recorded(root, cfg, capsys):
     """Record one rule's ratchet and hand back its sidecar path."""
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--record"]) == 0
     capsys.readouterr()
-    return root / ".kinemata/ratchets/private-layer.json"
+    return root / ".config/kinemata/ratchets/private-layer.yap"
 
 
 def test_a_weakened_rule_cannot_inherit_the_old_ratchets_findings(tmp_path, capsys):
@@ -389,12 +389,12 @@ def test_prune_drops_records_whose_file_left_and_keeps_the_rest(tmp_path, capsys
     write(tmp_path, "pkg/two.py", "import private_layer\n")
     cfg = config(tmp_path, RULE.format(extra='only = ["pkg/"]', until="2099-01-01"))
     sidecar = _recorded(tmp_path, cfg, capsys)
-    before = json.loads(sidecar.read_text())
+    before = yapyon.loads_record(sidecar.read_text())
     assert len(before["findings"]) == 2
 
     (tmp_path / "pkg/one.py").unlink()
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--prune"]) == 0
-    after = json.loads(sidecar.read_text())
+    after = yapyon.loads_record(sidecar.read_text())
     assert len(after["findings"]) == 1
     # Pruning drops findings that went away; it does not renew the decision.
     assert after["until"] == before["until"]
@@ -417,7 +417,7 @@ def test_a_rule_that_examines_nothing_fails_and_cannot_be_recorded(tmp_path, cap
     assert main(["boundary", "-c", str(cfg)]) == 1
     assert "VACUOUS" in capsys.readouterr().err
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--record"]) == 2
-    assert not (tmp_path / ".kinemata/ratchets/private-layer.json").exists()
+    assert not (tmp_path / ".config/kinemata/ratchets/private-layer.yap").exists()
 
 
 def test_unparseable_source_blocks_its_rule_rather_than_scanning_around_it(tmp_path, capsys):
@@ -428,7 +428,7 @@ def test_unparseable_source_blocks_its_rule_rather_than_scanning_around_it(tmp_p
     assert main(["boundary", "-c", str(cfg)]) == 1
     assert "BLOCKED" in capsys.readouterr().err
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--record"]) == 2
-    assert not (tmp_path / ".kinemata/ratchets/private-layer.json").exists()
+    assert not (tmp_path / ".config/kinemata/ratchets/private-layer.yap").exists()
 
 
 def test_boundary_refuses_a_config_that_declares_no_policy(tmp_path, capsys):
@@ -482,14 +482,14 @@ def test_rule_owned_record_and_prune_never_touch_the_project_baseline(tmp_path, 
     original = baseline.read_text()
     assert main(["boundary", "-c", str(cfg)]) == 1
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--record"]) == 0
-    sidecar = tmp_path / ".kinemata/ratchets/private-layer.json"
+    sidecar = tmp_path / ".config/kinemata/ratchets/private-layer.yap"
     assert sidecar.is_file()
     assert baseline.read_text() == original
     # A selected writer does not inspect the other rule's absent sidecar.
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--prune"]) == 0
     write(tmp_path, "pkg/consumer.py", "pass\n")
     assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--prune"]) == 0
-    assert json.loads(sidecar.read_text())["findings"] == {}
+    assert yapyon.loads_record(sidecar.read_text())["findings"] == {}
     assert baseline.read_text() == original
     assert "Recorded" in capsys.readouterr().out
 
@@ -507,8 +507,8 @@ def test_full_run_inventories_orphans_and_writer_refuses_unjudged_scan(tmp_path,
         until = "2099-01-01"
         """)
     assert main(["boundary", "-c", str(cfg), "--rule", "writes-home", "--record"]) == 2
-    assert not (tmp_path / ".kinemata/ratchets/writes-home.json").exists()
-    orphan = tmp_path / ".kinemata/ratchets/orphan.json"
+    assert not (tmp_path / ".config/kinemata/ratchets/writes-home.yap").exists()
+    orphan = tmp_path / ".config/kinemata/ratchets/orphan.yap"
     orphan.parent.mkdir(parents=True)
     orphan.write_text("{}\n")
     assert main(["boundary", "-c", str(cfg)]) == 1

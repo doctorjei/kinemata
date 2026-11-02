@@ -300,11 +300,15 @@ homes = ["src/pkg/files.py"]
 
 A boundary may own a short-lived acceptance artifact without entering the existing
 project-wide `kinemata baseline` file. Put an expiry beside the rule, then use the
-selected writer. Its artifact lives in `:shown:`.kinemata/ratchets/` and carries the
-owner, kind, expiry, the file list it covered, the accepted findings keyed by enclosing
-scope, and a fingerprint of the policy itself. A normal `kinemata boundary` inventories
-that directory, so a malformed or orphaned sidecar fails rather than becoming invisible
-state.
+selected writer. New artifacts live at :shown:`.config/kinemata/ratchets/<rule>.yap`
+and carry the owner, kind, expiry, the file list covered, accepted findings keyed by
+enclosing scope, and a fingerprint of the policy itself. The literal format changes,
+but the artifact stays version 2 and its hashes stay canonical JSON. Legacy JSON remains
+readable without renewal or migration. A normal `kinemata boundary` inventories **both**
+transition directories, so malformed, orphaned, duplicate-owner or misplaced artifacts
+fail rather than becoming invisible. The reference sheet's **Boundary ratchet migration**
+section gives the explicit verified transition; legacy writers refuse instead of creating
+a second owner.
 
 **A finding is identified by its file and enclosing scope, never by its line number.** Every
 edit above a finding shifts its line, so keying on one makes an unrelated change look like
@@ -637,7 +641,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1844 tests**, and
+The companion guard is a number with an oracle. This suite is **1904 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

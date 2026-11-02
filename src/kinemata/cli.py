@@ -49,7 +49,13 @@ from . import stamps
 from .adapters.bibliography import EXTERNAL, Bibliography, undeclared_key
 from .attestations import still_written
 from .baseline import Baseline, BaselineError, Split, record
-from .boundary import BoundaryError, load_artifact, save_artifact, split_findings
+from .boundary import (
+    BoundaryError,
+    load_artifact,
+    save_artifact,
+    split_findings,
+    writable_artifact,
+)
 from .boundary import inventory as boundary_inventory
 from .boundary import survey as boundary_survey
 from .bypass import (
@@ -2627,7 +2633,8 @@ def cmd_boundary(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        path = rule.artifact_path(settings.root)
+        path = rule.resolve_artifact(settings.root)
+        writable_artifact(path)
         if args.record:
             fresh = save_artifact(path, result, result.findings)
             sites = sum(fresh.findings.values())
@@ -2653,20 +2660,20 @@ def cmd_boundary(args: argparse.Namespace) -> int:
         accepted: Mapping[str, int] = {}
         recorded: tuple[str, ...] = ()
         if rule.ratchet is not None:
-            path = rule.artifact_path(settings.root)
-            if path.is_file():
-                try:
+            try:
+                path = rule.resolve_artifact(settings.root)
+                if path.exists() or path.is_symlink():
                     artifact = load_artifact(path)
                     artifact.validate(rule)
-                except BoundaryError as exc:
-                    print(f"# {rule.name} ({rule.kind})")
-                    print(f"  BLOCKED: {exc}", file=sys.stderr)
-                    failures += 1
-                    # A mismatched artifact cannot accept even a matching
-                    # fingerprint; show current findings as live evidence.
-                else:
                     accepted = artifact.findings
                     recorded = artifact.files
+            except BoundaryError as exc:
+                print(f"# {rule.name} ({rule.kind})")
+                print(f"  BLOCKED: {exc}", file=sys.stderr)
+                failures += 1
+                # Neither a mismatched artifact nor a second owner can accept
+                # even a matching fingerprint; show current findings as live.
+                accepted = {}
         failures += _print_boundary_result(result, accepted, recorded)
     if failures:
         print(f"\nFAIL: {failures} boundary policy issue(s).", file=sys.stderr)

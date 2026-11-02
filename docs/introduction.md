@@ -988,17 +988,22 @@ while any call went unmeasured, because an unmeasured call cannot earn an accept
 finding. This deliberately does not decide which `shutil.*` members are mutations: the
 selector declares the family the project means.
 
-A rule may carry `[boundary.ratchet] until = "YYYY-MM-DD"`. Its accepted findings and
-the file list it covered are stored in `:shown:`.kinemata/ratchets/` under the rule's
-safe name, beside its owner, kind, expiry, and a fingerprint of the **policy itself**.
+A rule may carry `[boundary.ratchet] until = "YYYY-MM-DD"`. New accepted-finding artifacts
+live at :shown:`.config/kinemata/ratchets/<rule>.yap`, under the rule's safe name. They
+carry its owner, kind, expiry, covered file list and a fingerprint of the **policy itself**.
+Legacy :shown:`.kinemata/ratchets/<rule>.json` remains readable; reads never migrate or
+renew it. Literal persistence is now Yapyon, but the semantic artifact version stays 2
+and policy/finding hashes keep their canonical JSON inputs, not the serialized file text.
 **A finding is keyed by its file and enclosing scope, not by its line number**, and a
 repeated one in the same scope is stored as a count. The gate consumes that count;
 `--prune` may lower it but never accepts additional occurrences. That is the project baseline's own
 contract: every edit above a finding shifts its line, and a key that moves is an
 exemption granted by a diff — reported by an adopter adding one comment line, which left
 73 of 110 accepted findings unmatched and the rule red until a re-record.
-An ordinary full run inventories every managed sidecar; a missing, orphaned, unreadable,
-expired, or mismatched one cannot accept findings. Editing the declaration — including
+An ordinary full run inventories **both** managed directories, including unmanaged files,
+malformed records, orphans, wrong paths/suffixes and duplicate owners. A missing, unreadable,
+expired, mismatched or ambiguously owned artifact cannot accept findings. Malformed canonical
+data is never bypassed for a legacy file. Editing the declaration — including
 `only` or `exclude`, so a narrowed source scope — changes that fingerprint and is refused
 until somebody re-records deliberately. **The source files themselves are data, not
 declaration**: adding a module does not block the gate, and a file leaving is reported
@@ -1010,6 +1015,38 @@ routine commit.
 and refuse to write after a blocked, vacuous, or unjudged scan. These artifacts are
 intentionally outside `kinemata baseline`: a selected rule's writer never reads,
 rewrites, or deletes global-baseline records or another boundary rule's artifact.
+
+**Boundary ratchet migration.** Legacy writers refuse with an explicit transition rather
+than creating a second owner or writing Yapyon under a JSON suffix. Convert one selected
+artifact from the project root, using the interpreter with kinemata installed:
+
+```python
+from pathlib import Path
+from kinemata.boundary import load_artifact, migrate_artifact
+
+old = Path(".kinemata/ratchets/layer.json")
+new = Path(".config/kinemata/ratchets/layer.yap")
+before = load_artifact(old)
+after = migrate_artifact(old, new)
+assert after == before
+# Inspect the preserved rule/finding hashes and expiry before removing the old owner.
+old.unlink()
+```
+
+The converter validates a public-library literal round trip before writing, creates the
+new target exclusively, re-reads it and checks the source bytes have not changed. It never
+deletes the source, overwrites an existing destination, re-derives hashes, or renews dates.
+A failed conversion leaves the legacy source intact; inspect any destination before retrying.
+Both owners together are refused, including by `--record`; a single complete `--record`
+may deliberately reconstruct its own canonical artifact after a fully judged scan, as before.
+Prune and migration cannot salvage unreadable data. The last valid day remains inclusive,
+and pruning never renews it or increases an accepted count.
+
+The record fields stay `version`, `owner`, `kind`, `rule`, `files`, `until`, and `findings`
+(fingerprint to positive count), all required. The file list retains its order; conversion
+preserves even an expired decision. Both resolved artifact directories are excluded from
+source scanners, including scanners reading `.yap` or `.json`; the boundary inventory still
+validates their ownership and format. No artifact is folded into the project baseline.
 
 **Constant values are matched in three tiers**, by length:
 
