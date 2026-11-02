@@ -265,3 +265,26 @@ def test_this_repositorys_promise_section_is_the_general_record():
         (item["what"], item["until"], item["note"], item["by"])
         for item in document["promise"]
     ]
+
+
+def test_this_repositorys_registry_section_is_the_general_record():
+    """Every migrated registry retains its population fingerprint and entries."""
+    from kinemata.coverage import fingerprint, registry_source
+
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "registry" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["registry"]
+    settings = load(toml)
+
+    assert [registry.name for registry in settings.registries] == [
+        item["name"] for item in document["registry"]
+    ]
+    assert all(list(registry.entries()) for registry in settings.registries)
+    assert settings.populations == {
+        registry_source(item["name"]): fingerprint(item)
+        for item in document["registry"]
+    }

@@ -372,3 +372,134 @@ promise:
     until: "2027-03-01"
     note: "context.measure globs independently and does not prune these; deliberate, since [context] include is an explicit declaration rather than an unbounded walk"
     by: "Jei"
+
+# This project checking itself. A duplication checker that duplicates its own
+# declarations would be evidence against itself.
+#
+# This file used to declare `python-constants` over three modules and found
+# nothing for six commits -- not because the tree was clean, but because this
+# codebase then had no module-level *string* constants. Its canonical things
+# were code shapes and non-string values, so `code-patterns` is the adapter
+# that fits. Same diagnosis the tool reached on kento-core: a missing adapter,
+# not a broken mechanism. `config.py` now refuses an empty registry so the next
+# one announces itself instead of passing.
+#
+# ⚑ Past tense as of 2026-09-11: the codebase has grown nine of them, and this
+# comment asserted otherwise for as long as they existed. Measured rather than
+# assumed -- a `python-constants` registry over the three modules that have
+# them yields 13 entries, no strong findings and 4 weak signals, so it would be
+# a real check that currently protects nothing. Not declared for that reason
+# alone, and the sentence above is corrected rather than left to be trusted.
+registry:
+  - name: "canonical"
+    kind: "code-patterns"
+    entry:
+      # The config filename has one declared home. Help text and error messages
+      # that spell it out again go stale silently when it changes -- which it did,
+      # twice, during the rename from registry.toml to traceface.toml to this.
+      - id: "CONFIG_NAMES"
+        antipatterns: ["kinemata\\.toml"]
+        home: ["src/kinemata/config.py"]
+        note: "the config filename -- interpolate, don't respell"
+
+      # The baseline filename, same failure as above and the same fix. A gate that
+      # reads one filename while `--record` writes another is a gate with an
+      # exemption list it never loads.
+      - id: "BASELINE_NAME"
+        antipatterns: ["\\.kinemata-baseline\\.json"]
+        home: ["src/kinemata/baseline.py"]
+        note: "the baseline filename -- interpolate, don't respell"
+
+      # The projection budget. A second copy of the number is how a budget and the
+      # check that enforces it drift apart.
+      - id: "DEFAULT_BUDGET"
+        antipatterns: ["\\b16384\\b", "16\\s*\\*\\s*1024"]
+        home: ["src/kinemata/contract.py"]
+        note: "16 KB projection ceiling"
+
+      # The frequency-suppression threshold.
+      - id: "DEFAULT_MAX_SITES"
+        antipatterns: ["max_sites\\s*=\\s*20\\b"]
+        home: ["src/kinemata/report.py"]
+        note: "suppression threshold"
+
+      # The walk skips these once, in one place. A second inline list is how a
+      # scanner starts reading .venv in one code path and not another.
+      - id: "SKIP_DIRS"
+        antipatterns: ["__pycache__", "node_modules"]
+        home: ["src/kinemata/bypass.py"]
+        note: "directories never worth scanning"
+
+      # The identifier-boundary class. Re-rolling it by hand is how two matchers
+      # come to disagree about what counts as a word.
+      - id: "_BOUNDARY"
+        antipatterns: ["\\[A-Za-z0-9_\\.\\\\-\\]"]
+        home: ["src/kinemata/contract.py"]
+        note: "identifier boundary character class"
+
+# Names this project has retired. A rename is only finished when nothing spells
+# the old name, and "nothing" is a claim worth checking rather than asserting --
+# `enumerate()` outlived the method it named by three commits.
+#
+# This is the same machinery as above pointed at prose, which is the whole
+# argument: a list of forbidden spellings IS a registry, so it should be checked
+# like one rather than kept in a checker's source as a hand-written table.
+#
+# Matched as prose: inline code spans are exempt, so a changelog recording the
+# rename can spell the dead name. Fenced blocks are NOT exempt -- this fired on
+# a README example that declared the real retired name inside one, and the
+# example was reworded rather than the exemption widened.
+  - name: "retired"
+    kind: "substitutions"
+    suffixes: [".md"]
+    case_sensitive: True   # identifiers; `Entries()` is a different thing
+    words:
+      traceface: "kinemata"          # the working codename, retired 2026-09-05
+      "enumerate()": "entries()"     # the contract's required method was renamed
+
+# The project's spelling convention, as data. It lived as a table inside
+# doc-check.py until that table was found to be missing two words that were
+# sitting in live documents while the check reported clean.
+#
+# Scoped to source, the changelog and the README. Tests intentionally use
+# British spellings as fixtures for the substitutions mechanism itself, so an
+# absence rule (every match is a finding) reading tests/ would name the
+# fixtures as violations. The data file `docs/american-english.toml` is
+# excluded because it carries the substitutions it would flag.
+  - name: "spelling"
+    kind: "substitutions"
+    source: "docs/american-english.toml"
+    suffixes: [".md", ".py"]
+    only: ["src/", "CHANGELOG.md", "README.md"]
+
+# Where the sources this project cites actually live. A citation carries a stamp
+# and a reference key; the key's entry carries the path or the address, so a
+# source that moves is edited once here rather than at every mention.
+#
+# Closed as of 2026-09-10, and the reason it could not be before is the point.
+# `docs/citations.md` illustrates the notation with a key nothing declares, so
+# closing would have turned an example in a specification into a failing gate --
+# and the illustration is inside a fenced block, which nothing was reading as
+# display rather than use. `match_mode = "unfenced"` fixed that, so a key nothing
+# declares is now a real catch instead of an advisory line nobody reads.
+#
+# `.py` added 2026-09-11, with the `[claims]` suffix and for the same reason.
+# The default is documents alone, which was right while citations lived only in
+# documents -- and stopped being right the moment nine of them were written into
+# docstrings. Until this line existed the closed-world catch could not see them:
+# a docstring citing a key no entry declares would have passed, and `cite
+# --where` reported zero sites for keys that had nine. **A catch that does not
+# read where the citations are is not a catch**, and the reverse index and the
+# catch must describe the same tree or they will eventually disagree about one.
+  - name: "sources"
+    kind: "bibliography"
+    closed: True
+    suffixes: [".md", ".py"]
+    source: "docs/bibliography.toml"
+
+# The version this tree declares, as an identifier rather than as a key's value.
+# One entry; the `[[parity]]` below is the whole reason it exists.
+  - name: "tree-version"
+    kind: "toml-value"
+    source: "pyproject.toml"
+    path: ["project", "version"]
