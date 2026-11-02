@@ -951,7 +951,7 @@ does not want this.
 | `kinemata stamp` | mints a citation stamp, or decodes one; reads no config | the text given is not a stamp |
 | `kinemata cite` | resolves a reference key — forward to its source, `--where` to every `file:line` citing it, bare for every key with its count | the key is malformed, or no entry declares it |
 | `kinemata stale` | citations not confirmed within `stale_after`, scoped to kinds that cost a network request; a local claim is settled on every run, so a clock over it restates what the run already knows. A citation in a declared resource is clocked from its entry's date | never — refuses (exit 2) if `[citations] provenance` is not declared, because the citations carrying a stamp would then be an accident of who wrote them |
-| `kinemata confirm` | **the only command that writes.** Dry run by default; `--write` re-dates the keyed citations it verified in that run, and the `[citations] resources` entries whose documents it settled entirely | never — the exit code is what a project wires into CI, and a writer that can fail a build is one that can be made to pass one |
+| `kinemata confirm` | **writes verified citation dates into prose and the resource list.** Dry run by default; `--write` re-dates the keyed citations it verified in that run, and the `[citations] resources` entries whose documents it settled entirely | never — the exit code is what a project wires into CI, and a writer that can fail a build is one that can be made to pass one |
 
 Every gate above that reads the baseline also fails when it **covers less than the baseline
 locked**: a view, entry, rule, case or declared row that was covered when the baseline was
@@ -1327,17 +1327,15 @@ multiplicity counted. Line numbers are excluded; path is included.
 
 `review` is unaffected by the baseline: the ratchet governs the gate, not the advice.
 
-**One list, every gate that ratchets.** `check` puts the code findings through it, `claims` puts
-the documentation findings through it, `undeclared` puts a closed registry's strays through it,
-`parity` puts the disagreements between a declaration and its oracle through it, and `shape` puts
-the rules a declaration does not satisfy through it — each reading the part it scans, and each
-record carrying the scope that produced it. A second exemption list was the alternative and is the failure
-mode: two lists eventually disagree about what a project accepted, and the one nobody is reading
-is the one still exempting something real. Records are tagged with the check that produced them,
-so no gate reports another's as fixed — it names them instead, because silence about part of an
-exemption list reads exactly like having accounted for all of it. `kinemata baseline` runs every
-one of those scans, being the only command that writes the file; a `--prune` covering some of
-them would delete the rest's records on the strength of never having looked.
+**One list, every gate that uses the project-wide ratchet.** Each gate reads the part it scans,
+and every record carries the scope that produced it. A second exemption list for another
+subject was the alternative and is the failure mode: two lists eventually disagree about
+what a project accepted, and the one nobody is reading is the one still exempting something
+real. No gate reports another's records as fixed — it names them instead, because silence
+about part of an exemption list reads exactly like having accounted for all of it. A full
+`kinemata baseline` recording runs every feeding scan; a selected write preserves the data
+it did not judge, as described below. Pruning unscanned records would delete them on the
+strength of never having looked.
 
 **`-r NAME` narrows a write to what that registry owns, and carries the rest.** `--record` and
 `--prune` under `-r` rewrite the records whose scopes that registry's scans judged, and the locks

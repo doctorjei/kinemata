@@ -219,7 +219,7 @@ kinemata boundary    # the AST gate for declared import layers and resolved call
                      # homes. Its optional ratchets are owned per rule, never by
                      # the project-wide baseline.
 kinemata baseline    # what the gates already accept. --record to change it;
-                     # runs every scan that feeds it, being the one that writes.
+                     # full writes run every feeding scan; -r writes its part.
 kinemata context     # the gate, for what a session loads. Exits 1 over the ceiling.
 kinemata init        # a starting config, and optionally the CI to run it.
 kinemata stamp       # mint a citation stamp, or decode one. Needs no config.
@@ -227,7 +227,7 @@ kinemata cite        # resolve a reference key: what it points at, where it is
                      # cited, or every key with its citation count.
 kinemata stale       # advisory. Citations not confirmed lately, for the kinds
                      # that cost a network request to settle.
-kinemata confirm     # the only command that writes. Dry run by default;
+kinemata confirm     # writes verified citation dates. Dry run by default;
                      # --write re-dates what it actually verified — stamps in
                      # source, and the resource list that dates user-facing
                      # documents which cannot carry a stamp themselves.
@@ -383,8 +383,8 @@ can be adopted the same way; `kinemata baseline` prints the scopes. A second exe
 mode: two lists eventually disagree about what a project accepted, and the one
 nobody reads is the one still exempting something real. Records carry the check
 that produced them, so no gate reports another's as fixed — it names them
-instead, and `kinemata baseline` runs every one of them, being the only command
-that writes the file.
+instead. A full `kinemata baseline` recording runs every feeding scan; a selected
+write carries what it did not judge, as described below.
 
 **`-r NAME` narrows a write to what that registry owns.** `kinemata baseline
 -r claims --record` rewrites the documentation's records and locks and carries
