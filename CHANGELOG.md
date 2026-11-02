@@ -66,6 +66,11 @@ What an existing config sees on upgrading:
 
 **Fixed**
 
+- **Selected boundary writers refuse aliased evidence and replace private files atomically.**
+  Symbolic links, dangling links, shared hardlinks and aliased managed parents can no longer
+  redirect a selected record/prune into another owner's file. Ordinary regular-file writes
+  remain portable, and selected operations still do not inventory unrelated owners. Dates,
+  counts, finding/rule fingerprints and the explicit legacy-conversion contract are unchanged.
 - **Baseline ownership refusals remain configuration errors, including in pytest sessions.**
   Duplicate canonical/legacy owners identify the configuration supplying the project section
   instead of escaping the interposition plugin as a pytest internal error. Baseline contents
@@ -76,7 +81,7 @@ What an existing config sees on upgrading:
 - **Boundary ratchets consume their recorded counts.** The artifact stored a count per
   fingerprint, but the gate accepted every matching occurrence and `--prune` could increase
   that count. A rule with N accepted occurrences now fails on N+1, and pruning can only
-  retain or reduce its acceptance. Existing fingerprints and artifact formats are unchanged.
+  retain or reduce its acceptance. The count correction preserves existing finding identities and fingerprints.
 - **Configuration validation errors identify the file supplying the section.** A section moved to
   Yapyon is no longer diagnosed as though it still lived in the legacy TOML file. Parse, read and
   decode failures are configuration errors rather than uncaught tracebacks.

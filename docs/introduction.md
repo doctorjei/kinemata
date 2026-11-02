@@ -1016,6 +1016,22 @@ and refuse to write after a blocked, vacuous, or unjudged scan. These artifacts 
 intentionally outside `kinemata baseline`: a selected rule's writer never reads,
 rewrites, or deletes global-baseline records or another boundary rule's artifact.
 
+An evidence artifact must be a private regular file. Symbolic links (including dangling
+links), directory junctions, shared hardlink inodes and aliases in the managed parent
+directories are refused without inspecting another owner's contents. Normal record/prune
+writes prepare a separate complete file in the same directory and atomically replace the
+selected entry, rather than opening an existing inode for truncation. An alias inserted at
+the final replacement cannot turn that write into a write through its other owner. Reads
+recheck the private entry before consuming data and compare opened-file identity when the
+filesystem supplies it. These operations retain a portable regular-file path; optional
+no-follow flags and opened-file identity are not platform requirements.
+
+**Parent directories are assumed stable during an operation.** This is owner isolation
+inside the configured project, not an IO sandbox against an actor able to rename or
+retarget arbitrary ancestors between checks or rewrite the configuration itself. The
+configured project root may resolve normally; managed artifact aliases are not resolved
+into permission to write their targets.
+
 **Boundary ratchet migration.** Legacy writers refuse with an explicit transition rather
 than creating a second owner or writing Yapyon under a JSON suffix. Convert one selected
 artifact from the project root, using the interpreter with kinemata installed:
