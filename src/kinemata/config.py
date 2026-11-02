@@ -66,7 +66,7 @@ from .adapters.substitutions import Substitutions
 from .adapters.values import ValueRegistry
 from .attestations import ATTESTATIONS_PATH, Attestation, AttestationError
 from .attestations import load as load_attestations
-from .baseline import BASELINE_NAME
+from .baseline import BASELINE_NAME, LEGACY_BASELINE_NAME, BaselineError, baseline_path
 from .boundary import (
     BOUNDARY_KINDS,
     RATCHET_DIRECTORY,
@@ -1535,7 +1535,15 @@ def load(path: str | Path) -> Settings:
     # What git ignores is not this project's material, and every check here asks
     # that same question. Answered once, in the one place settings come from.
     declared_exclude = _strings(project.get("exclude", ()), f"{project_path}: [project] exclude")
-    baseline = root / project.get("baseline", BASELINE_NAME)
+    explicit_baseline = project.get("baseline")
+    if explicit_baseline is not None and not isinstance(explicit_baseline, str):
+        raise ConfigError(f"{project_path}: [project] baseline must be a path string")
+    try:
+        baseline = baseline_path(root, explicit_baseline)
+    except BaselineError as why:
+        # The pytest plugin consumes ConfigError. Only ownership resolution is
+        # configuration here; parsing debt remains deferred to its own command.
+        raise ConfigError(f"{project_path}: [project] baseline: {why}") from why
     # Beside the project anchor rather than under a possibly overridden root:
     # moving the general record into .config/ must not move its attestations.
     attestations_path = base / ATTESTATIONS_PATH
@@ -1543,9 +1551,17 @@ def load(path: str | Path) -> Settings:
         attestations = load_attestations(attestations_path)
     except AttestationError as why:
         raise ConfigError(str(why)) from why
+    alternate_baselines = ()
+    default_baselines = {(root / BASELINE_NAME).resolve(), (root / LEGACY_BASELINE_NAME).resolve()}
+    if baseline.resolve() not in default_baselines and baseline.suffix in (".yap", ".json"):
+        alternate_baselines = (baseline.with_suffix(
+            ".json" if baseline.suffix == ".yap" else ".yap"
+        ),)
     own_files = _own_files(
         root,
-        (*config_paths, baseline, root / RATCHET_DIRECTORY, attestations_path),
+        (*config_paths, baseline, *alternate_baselines,
+         root / BASELINE_NAME, root / LEGACY_BASELINE_NAME,
+         root / RATCHET_DIRECTORY, attestations_path),
     )
     exclude = declared_exclude + git_ignored(root) + own_files
     claim_suffixes = _strings(

@@ -90,7 +90,7 @@ def test_baseline_records_no_claim_findings_without_a_claims_table(tree, capsys)
     write(tree, REGISTRY_ONLY)
     assert main(["baseline", "-c", str(tree / "kinemata.toml"), "--record",
                  "--until", "2099-01-01", "--by", "test"]) == 0
-    recorded = (tree / ".kinemata-baseline.json").read_text()
+    recorded = (tree / ".config/kinemata/baseline.yap").read_text()
     assert "does/not/exist.md" not in recorded
 
 
@@ -99,7 +99,7 @@ def test_baseline_still_records_them_where_claims_is_declared(tree):
     write(tree, WITH_CLAIMS)
     assert main(["baseline", "-c", str(tree / "kinemata.toml"), "--record",
                  "--until", "2099-01-01", "--by", "test"]) == 0
-    recorded = (tree / ".kinemata-baseline.json").read_text()
+    recorded = (tree / ".config/kinemata/baseline.yap").read_text()
     assert "does/not/exist.md" in recorded
 
 

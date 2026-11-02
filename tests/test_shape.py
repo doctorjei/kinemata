@@ -822,7 +822,7 @@ def test_a_recorded_rule_survives_a_prune_driven_by_a_run_that_could_not_judge(
     config = str(project / "kinemata.toml")
     assert main(["baseline", "--config", config, "--record",
                  "--until", "2099-01-01"]) == 0
-    before = Baseline.load(project / ".kinemata-baseline.json").size
+    before = Baseline.load(project / ".config/kinemata/baseline.yap").size
 
     declare(tmp_path, """
         [[shape.rule]]
@@ -835,7 +835,7 @@ def test_a_recorded_rule_survives_a_prune_driven_by_a_run_that_could_not_judge(
         present = "type"
         """)
     assert main(["baseline", "--config", config, "--prune"]) == 2
-    assert Baseline.load(project / ".kinemata-baseline.json").size == before
+    assert Baseline.load(project / ".config/kinemata/baseline.yap").size == before
 
 
 def test_a_blocked_predicate_is_reported_by_the_command(tmp_path, capsys):

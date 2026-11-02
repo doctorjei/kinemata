@@ -15,12 +15,12 @@ absorbs whatever else arrived in that commit. These pin it from both sides.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import textwrap
 from datetime import date
 
 import pytest
+import yapyon
 
 from kinemata.baseline import Baseline, BaselineError, record
 from kinemata.bypass import Bypass
@@ -237,7 +237,9 @@ def test_one_file_holds_both_kinds(tmp_path, capsys):
                  "--until", "2099-01-01"]) == 0
     assert "Recorded 2" in capsys.readouterr().out
 
-    written = json.loads((tmp_path / ".kinemata-baseline.json").read_text())
+    written = yapyon.loads_record(
+        (tmp_path / ".config/kinemata/baseline.yap").read_text()
+    )["scopes"][0]
     assert {row["registry"] for row in written["findings"]} == {
         "constants", CLAIMS_REGISTRY
     }
@@ -328,7 +330,7 @@ def test_pruning_drops_a_claim_that_was_fixed(project, capsys):
 
     assert main(["baseline", "-c", cfg(project), "--prune"]) == 0
     assert "Dropped 1 record(s)" in capsys.readouterr().out
-    assert Baseline.load(project / ".kinemata-baseline.json").size == 0
+    assert Baseline.load(project / ".config/kinemata/baseline.yap").size == 0
 
 
 def test_pruning_keeps_a_claim_that_is_still_there(project):
@@ -337,7 +339,7 @@ def test_pruning_keeps_a_claim_that_is_still_there(project):
     that the documentation scan is actually wired into the writing command."""
     main(["baseline", "-c", cfg(project), "--record", "--until", "2099-01-01"])
     assert main(["baseline", "-c", cfg(project), "--prune"]) == 0
-    assert Baseline.load(project / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(project / ".config/kinemata/baseline.yap").size == 1
 
 
 def test_a_stale_claim_record_is_reported(project, capsys):
@@ -353,10 +355,11 @@ def test_a_stale_claim_record_is_reported(project, capsys):
 
 
 def lapse(project):
-    path = project / ".kinemata-baseline.json"
-    document = json.loads(path.read_text())
-    document["until"] = "2020-01-01"
-    path.write_text(json.dumps(document))
+    path = project / ".config/kinemata/baseline.yap"
+    document = yapyon.loads_record(path.read_text())
+    for scope in document["scopes"]:
+        scope["until"] = "2020-01-01"
+    path.write_text(yapyon.dumps(document))
 
 
 def test_claims_fails_once_the_baseline_lapses(project, capsys):

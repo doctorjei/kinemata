@@ -89,9 +89,10 @@ file before removing it; an explicit missing path is not redirected. Moving the
 general configuration without changing its parsed declarations leaves declaration
 fingerprints unchanged; it does not require re-recording the baseline. Changing
 a registry's declared `source` path is a declaration change, even when that
-source's data is unchanged, and changes its population fingerprint. The JSON
-baseline, JSONL run artifacts, and files owned by other tools retain their
-current formats and contracts.
+source's data is unchanged, and changes its population fingerprint. Supporting
+sources and the baseline have independent migration paths below; moving general
+sections alone does not convert them. JSONL run artifacts and files owned by
+other tools retain their current formats and contracts.
 
 ### Supporting registry sources
 
@@ -1268,9 +1269,12 @@ kinemata check               # green, and still red for anything new
 kinemata baseline --prune    # drop findings that no longer exist; keeps the date
 ```
 
-`--until` is required and has no default: on that date `check` fails with nothing
-new, because the exemptions are still in force and nobody has revisited them. A
-baseline carrying no date at all is refused rather than honored.
+A new recording requires `--until`, with no invented default. The last valid day is
+inclusive: **after** it, `check` fails with nothing new because a decision has expired.
+It remains the global expiry backstop, including deleted, unscanned and coverage-only
+scopes. `claims` retains its narrower policy: only expired decisions carrying its own
+accepted or stale claim debt fail it. Other gates do not acquire an expiry policy from
+this format change. A baseline scope carrying no date is refused rather than honored.
 
 **Fingerprint:** entry + antipattern + path + matched text, whitespace-collapsed, with
 multiplicity counted. Line numbers are excluded; path is included.
@@ -1309,16 +1313,71 @@ when they wanted five claim records.
 
 | situation | narrowed `--record` |
 |---|---|
-| nothing outside the registry in the file, or no file | `--until` required; `--by`, `--note` taken from the flags |
-| anything outside it carried | the file's `until`, `by`, `note` kept; a flag that differs is refused (exit 2) |
-| the file has lapsed and anything is carried | refused (exit 2) — it would rewrite a lapsed file |
-| the file cannot be read | refused (exit 2) — a full `--record` writes a fresh one over it |
+| a new scope | `--until` required; `--by`, `--note` taken from the flags |
+| one prior selected decision | omitted metadata inherits that scope's `until`, `by`, `note`; supplied flags change only its selected data |
+| selected decisions have different metadata | give the differing `--until`, `--by` or `--note` explicitly |
+| the selected date has lapsed | give `--until` explicitly to renew that scope alone; an unrelated expired scope stays expired |
+| a canonical file cannot be read | refused (exit 2) — only a full `--record` can reconstruct it, with a warning |
+| a legacy JSON file | writer refused (exit 2); convert explicitly as below |
 | the name matches nothing the run scans | refused (exit 2) |
 
-The dates are the file's because the format carries one `until` for every record; changing them
-from a write that did not scan the rest would renew exemptions nobody looked at. **A path cannot
-narrow a write**: it narrows every check at once and judges none of them completely, so
-`--record` and `--prune` with a path argument are still refused.
+Dates belong to the scopes recorded, not to the file as a whole. A scoped write partitions the
+old decisions using the same scan scopes, coverage ownership and population sources the gates
+already use. Everything it did not judge keeps its original metadata, findings and locks.
+`--prune` changes only finding counts, never a deadline, signature, note, coverage lock or
+population fingerprint. **A path cannot narrow a write**: it narrows every check at once and
+judges none of them completely, so `--record` and `--prune` with a path argument are still refused.
+
+### Baseline migration
+
+The default is `.config/kinemata/baseline.yap` under the resolved project root. The old
+:shown:`.kinemata-baseline.json` remains readable with its original expiry and metadata.
+Read-only commands never convert files. Both default owners together are refused, including
+under `--record`; malformed canonical data is never bypassed for a legacy file. With a single
+unreadable canonical file, a complete explicit `--record --until` may reconstruct the entire
+acceptance after all scans answer, but a scoped writer cannot carry unreadable outside data.
+Conversion itself must always be able to read and validate its source.
+
+Legacy writers refuse instead of silently changing format in place. For an explicit conversion,
+run the following from the project's root, using the interpreter with kinemata installed:
+
+```python
+from pathlib import Path
+from kinemata.baseline import Baseline
+
+old = Path(".kinemata-baseline.json")
+new = Path(".config/kinemata/baseline.yap")
+before = Baseline.load(old)
+after = before.migrate(new)
+assert after.document() == before.document()
+# Inspect the new file and its unchanged dates; only then remove the old owner.
+old.unlink()
+```
+
+`migrate` refuses an existing destination, a non-`.yap` destination, an invalid source or a
+source changed since loading. It validates the serialized literal record before writing,
+re-reads it, verifies retained data and source bytes, and **never removes the legacy source**.
+Until the operator removes that source, ordinary discovery deliberately refuses the two owners.
+A failure leaves the source intact; inspect any destination before retrying. Conversion does
+not re-scan, accept new findings, regenerate fingerprints, or renew any date, even an expired one.
+
+`[project] baseline` remains an explicit relocated path, relative to the project root (an
+absolute path still works). A `.json` override is read as legacy JSON and refuses writes; it
+is never silently redirected. Convert to a new `.yap` path and update the override deliberately.
+A relocated `.yap` writer creates that file, not a second default baseline. Coexisting `.json`
+and `.yap` siblings at a relocated path are refused as duplicate owners. Resolved canonical,
+legacy and relocated persistence paths remain excluded from source scans, even when scanners
+read those suffixes.
+
+The v2 literal schema is `version: 2` with a nonempty `scopes` list. Each dated envelope has
+`until`, optional `by`/`note`, `scans` (literal finding-source scope names), `findings`, and
+optional `coverage` and `populations` maps. Finding fields remain `registry`, `entry`,
+`antipattern`, `path`, `text`, and an optional positive `count`. A full record can decide
+several scopes together; a narrowed record splits that envelope without renewing its remainder.
+Legacy v1 data converts to one envelope with the original date/signature/note, records, counts,
+coverage and fingerprints. Coverage-only and empty/deleted scan scopes still retain their
+deadlines. A scan, lock or population source cannot be owned by two envelopes. Attestations
+remain separate and are never serialized as debt.
 
 **The same file locks coverage.** `--record` also writes what each gate covers, read from the
 declaration, and a later run of that gate covering less **fails**. Covering more never does.

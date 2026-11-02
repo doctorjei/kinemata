@@ -854,7 +854,7 @@ def cmd_undeclared(args: argparse.Namespace) -> int:
     # Printed for the reason `check` prints its own baseline size: a run that
     # silently applied part of an exemption list reads exactly like a clean one.
     if split.accepted and not args.quiet:
-        until = f", until {baseline.until}" if baseline.until else ""
+        until = f", {baseline.dates()}" if baseline.scopes else ""
         print(f"\nbaseline: {len(split.accepted)} undeclared identifier(s) "
               f"accepted as pre-existing in {settings.baseline.name}{until}")
     _report_stale(split, quiet=args.quiet)
@@ -1077,7 +1077,7 @@ def cmd_parity(args: argparse.Namespace) -> int:
         failed += len(shown)
 
     if split.accepted and not args.quiet:
-        until = f", until {baseline.until}" if baseline.until else ""
+        until = f", {baseline.dates()}" if baseline.scopes else ""
         print(f"\nbaseline: {len(split.accepted)} disagreement(s) accepted as "
               f"pre-existing in {settings.baseline.name}{until}")
     _report_stale(split, quiet=args.quiet)
@@ -1199,7 +1199,7 @@ def cmd_shape(args: argparse.Namespace) -> int:
         failed += len(shown)
 
     if split.accepted and not args.quiet:
-        until = f", until {baseline.until}" if baseline.until else ""
+        until = f", {baseline.dates()}" if baseline.scopes else ""
         print(f"\nbaseline: {len(split.accepted)} violation(s) accepted as "
               f"pre-existing in {settings.baseline.name}{until}")
     _report_stale(split, quiet=args.quiet)
@@ -1326,7 +1326,7 @@ def cmd_probe(args: argparse.Namespace) -> int:
         mismatched += len(shown)
 
     if split.accepted and not args.quiet:
-        until = f", until {baseline.until}" if baseline.until else ""
+        until = f", {baseline.dates()}" if baseline.scopes else ""
         print(f"\nbaseline: {len(split.accepted)} case(s) accepted as "
               f"pre-existing in {settings.baseline.name}{until}")
     _report_stale(split, quiet=args.quiet)
@@ -1833,9 +1833,10 @@ def cmd_claims(args: argparse.Namespace) -> int:
     # allowlist rots. The number is the point of printing it.
     if baseline.exists:
         note = (f"\nbaseline: {len(split.accepted)} claim(s) accepted as "
-                f"pre-existing in {baseline.path.name}, until {baseline.until}")
-        if baseline.by:
-            note += f" ({baseline.by})"
+                f"pre-existing in {baseline.path.name}")
+        dates = baseline.dates(records=(CLAIMS_REGISTRY,))
+        if dates:
+            note += f", {dates}"
         if split.stale and not _narrowed(args):
             gone = sum(item.count for item in split.stale)
             note += (f"; {gone} no longer present "
@@ -1865,9 +1866,10 @@ def cmd_claims(args: argparse.Namespace) -> int:
     # addressed to the right reader: a lapse with no claim records in it is
     # already `check`'s red gate, and a second command going red for somebody
     # else's list teaches both readers that red means "look elsewhere".
-    if baseline.exists and baseline.lapsed() and (split.accepted or split.stale):
+    expired = baseline.expired(records=(CLAIMS_REGISTRY,))
+    if baseline.exists and expired and (split.accepted or split.stale):
         print(
-            f"\nFAIL: the baseline lapsed on {baseline.until}, and "
+            f"\nFAIL: the baseline lapsed on {', '.join(map(str, expired))}, and "
             f"{len(split.accepted)} claim(s) here are still exempt under it. "
             "Drive them down, or re-record with a new --until.",
             file=sys.stderr,
@@ -2465,9 +2467,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     # rots. The number is the point of printing it.
     if baseline.exists:
         note = (f"\nbaseline: {baseline.size} accepted finding(s) in "
-                f"{baseline.path.name}, until {baseline.until}")
-        if baseline.by:
-            note += f" ({baseline.by})"
+                f"{baseline.path.name}, {baseline.dates()}")
         # Under a narrowed scan the unscanned records are simply absent from the
         # findings, which is indistinguishable from fixed. Saying nothing beats
         # reporting a project's whole baseline as stale.
@@ -2508,7 +2508,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     # command's business and which are not.
     if baseline.exists and baseline.lapsed():
         print(
-            f"\nFAIL: the baseline lapsed on {baseline.until}. Its "
+            f"\nFAIL: the baseline lapsed on {', '.join(map(str, baseline.expired()))}. Its "
             f"{baseline.size} exemption(s) are still in force and nobody has "
             "decided again. Drive them down, or re-record with a new --until.",
             file=sys.stderr,
@@ -2728,13 +2728,10 @@ def _write_narrowed(
     --record`` was refused, a rebuild from one registry's scan deleting
     everything else in the file.
 
-    **It changes nothing it did not scan, the file's date included.** The
-    baseline carries one ``until``, ``by`` and ``note`` for every record in
-    it, so while anything outside the registry is carried they are inherited:
-    given flags must equal them, and a lapsed file is refused rather than
-    rewritten with its lapsed date. Only a file holding nothing else takes new
-    ones. Per-scope dates would lift this and are a format change; the user's
-    call on 2026-10-21 was this rule for now.
+    **It changes nothing it did not scan, dates included.** Version 2 splits
+    dated envelopes on the scans' own ownership answers. Selected metadata may
+    be renewed independently, even after expiry; every unselected decision,
+    record and lock keeps its original metadata. Prune renews nothing.
     """
     name = args.registry
     owned = _locks_owned(args)
@@ -2751,63 +2748,46 @@ def _write_narrowed(
     # Raises on a finding outside `judged`: counted as this registry's, it
     # would be recorded under a scope the run never claimed to have judged.
     split = baseline.split(findings, scope=judged)
-    rest = (f"{kept.size} accepted finding(s) and {len(kept.coverage)} "
-            f"lock(s) outside --registry {name}")
+    rest = (f"{kept.size} accepted finding(s), {len(kept.coverage)} lock(s) "
+            f"and {len(kept.scopes)} dated scope group(s) outside --registry {name}")
     carried = "" if kept.empty else f" {rest} carried over unchanged."
 
     if args.prune:
-        pruned = record(settings.baseline, split.accepted, until=baseline.until,
-                        by=baseline.by, note=baseline.note,
-                        coverage=baseline.coverage,
-                        populations=baseline.populations)
-        pruned.accepted = pruned.accepted + split.unscanned
+        pruned = baseline.pruned(split.accepted, judged)
         dropped = baseline.size - pruned.size
         pruned.save()
         print(f"Dropped {dropped} record(s) no longer present; "
               f"{pruned.size} accepted finding(s) remain.{carried}")
         return 0
 
-    if kept.empty:
-        until, by, note = _record_until(args), args.by or "", args.note or ""
-    else:
-        if baseline.lapsed():
-            print(
-                f"error: refusing a write narrowed by --registry {name}: the "
-                f"baseline lapsed on {baseline.until}, and this write would "
-                "carry that date over to records it did not scan. Drive the "
-                "list down, or re-record all of it with a new --until.",
-                file=sys.stderr,
+    selected = baseline.selected(judged, owned, sources)
+
+    def inherited(field: str, given):
+        if given is not None:
+            return given
+        values = {getattr(scope, field) for scope in selected}
+        if len(values) > 1:
+            raise BaselineError(
+                f"--registry {name} has different recorded {field} values; "
+                f"give --{field} explicitly for this scope alone."
             )
-            return 2
-        until, by, note = baseline.until, baseline.by, baseline.note
-        given = {
-            "--until": (args.until and _record_until(args), until),
-            "--by": (args.by, by),
-            "--note": (args.note, note),
-        }
-        changed = [flag for flag, (asked, held) in given.items()
-                   if asked is not None and asked != held]
-        if changed:
-            print(
-                f"error: refusing to change {', '.join(changed)} from a write "
-                f"narrowed by --registry {name}: the file's date, signature "
-                f"and note also govern the {rest}, which this run did not "
-                "scan. Leave them off to keep the file's own, or change them with a "
-                "full `kinemata baseline --record`.",
-                file=sys.stderr,
-            )
-            return 2
+        return next(iter(values)) if values else None
+
+    until = inherited("until", _record_until(args) if args.until is not None else None)
+    if until is None:
+        until = _record_until(args)
+    if args.until is None and until < date.today():
+        raise BaselineError(
+            f"--registry {name} lapsed on {until}. Give --until explicitly to "
+            "renew this scope; other scopes and their dates will not change."
+        )
+    by = inherited("by", args.by) or ""
+    note = inherited("note", args.note) or ""
     fresh = record(settings.baseline, split.new + split.accepted, until=until,
-                   by=by, note=note,
+                   by=by, note=note, scans=judged,
                    coverage={key: rows for key, rows in covered.items()
                              if owned(key)})
-    written = Baseline(
-        path=settings.baseline,
-        accepted=fresh.accepted + kept.accepted,
-        until=until, by=by, note=note,
-        coverage={**kept.coverage, **fresh.coverage},
-        populations={**kept.populations, **fresh.populations},
-    )
+    written = Baseline(settings.baseline, scopes=(*kept.scopes, *fresh.scopes))
     delta = written.size - baseline.size
     existed = baseline.exists
     written.save()
@@ -2974,6 +2954,8 @@ def cmd_baseline(args: argparse.Namespace) -> int:
         return 2
 
     narrowed_write = bool(args.registry) and (args.record or args.prune)
+    if args.record or args.prune:
+        Baseline(settings.baseline).writable()
     try:
         baseline = _baseline(settings)
     except BaselineError as exc:
@@ -3014,7 +2996,7 @@ def cmd_baseline(args: argparse.Namespace) -> int:
         until = _record_until(args)
         fresh = record(settings.baseline, findings, until=until,
                        by=args.by or "", note=args.note or "",
-                       coverage=covered)
+                       coverage=covered, scans=judged)
         delta = fresh.size - baseline.size
         # Asked before the write, because `exists` asks the filesystem and
         # `save` is about to create the file: read afterwards, a first recording
@@ -3044,9 +3026,7 @@ def cmd_baseline(args: argparse.Namespace) -> int:
     if args.prune:
         # The lock is carried over unchanged: pruning drops findings that are
         # gone, and a coverage drop is not a finding that went away.
-        kept = record(settings.baseline, split.accepted, until=baseline.until,
-                      by=baseline.by, note=baseline.note,
-                      coverage=baseline.coverage, populations=baseline.populations)
+        kept = baseline.pruned(split.accepted)
         dropped = baseline.size - kept.size
         kept.save()
         print(f"Dropped {dropped} record(s) no longer present; "
@@ -3059,6 +3039,7 @@ def cmd_baseline(args: argparse.Namespace) -> int:
         return 0
 
     print(f"{baseline.path}: {baseline.size} accepted finding(s).")
+    print(f"acceptance: {baseline.dates()}.")
     # Not under a narrowed scan: a filter would report every other registry's
     # lock as lost, the way it would every other registry's records as fixed.
     if baseline.coverage and not scope:

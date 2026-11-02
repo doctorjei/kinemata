@@ -14,6 +14,7 @@ import json
 import textwrap
 
 import pytest
+import yapyon
 
 from kinemata.baseline import Baseline, BaselineError
 from kinemata.cli import main
@@ -129,9 +130,9 @@ def test_pruning_keeps_the_lock(tmp_path, capsys):
     """A coverage drop is not a finding that went away, so --prune leaves it."""
     path = write(tmp_path, ("keys", VALUES))
     record(capsys, path)
-    before = json.loads((tmp_path / ".kinemata-baseline.json").read_text())["coverage"]
+    before = Baseline.load(tmp_path / ".config/kinemata/baseline.yap").coverage
     assert run(capsys, "baseline", "--config", path, "--prune")[0] == 0
-    after = json.loads((tmp_path / ".kinemata-baseline.json").read_text())["coverage"]
+    after = Baseline.load(tmp_path / ".config/kinemata/baseline.yap").coverage
     assert after == before
 
 
@@ -416,10 +417,10 @@ def test_a_retirement_beside_an_edited_registry_table_is_judged_strictly(tmp_pat
 def test_a_lock_recorded_without_populations_stays_strict(tmp_path, capsys):
     """Every lock `0.5.0` wrote: judged as it was when written."""
     record(capsys, write(tmp_path, ("keys", VALUES)))
-    baseline = tmp_path / ".kinemata-baseline.json"
-    document = json.loads(baseline.read_text())
-    assert document.pop("populations")
-    baseline.write_text(json.dumps(document))
+    baseline = tmp_path / ".config/kinemata/baseline.yap"
+    document = yapyon.loads_record(baseline.read_text())
+    assert document["scopes"][0].pop("populations")
+    baseline.write_text(yapyon.dumps(document))
     path = write(tmp_path, ("keys", VALUES), rows=("a.x",))
     assert run(capsys, "parity", "--config", path)[0] == 1
 
@@ -427,10 +428,10 @@ def test_a_lock_recorded_without_populations_stays_strict(tmp_path, capsys):
 def test_pruning_keeps_the_populations(tmp_path, capsys):
     path = write(tmp_path, ("keys", VALUES))
     record(capsys, path)
-    before = json.loads((tmp_path / ".kinemata-baseline.json").read_text())["populations"]
+    before = Baseline.load(tmp_path / ".config/kinemata/baseline.yap").populations
     assert before
     assert run(capsys, "baseline", "--config", path, "--prune")[0] == 0
-    after = json.loads((tmp_path / ".kinemata-baseline.json").read_text())["populations"]
+    after = Baseline.load(tmp_path / ".config/kinemata/baseline.yap").populations
     assert after == before
 
 

@@ -16,7 +16,7 @@ from kinemata.cli import main
 CONFIG = """
     [project]
     root = "."
-    suffixes = [".py", ".toml", ".json"]
+    suffixes = [".py", ".toml", ".json", ".yap"]
     {extra}
 
     [[registry]]
@@ -55,20 +55,20 @@ def test_the_baseline_is_not_scanned(tmp_path, capsys):
     capsys.readouterr()
     status, out = run(capsys, "check", "-c", config)
     assert status == 0, out
-    assert ".kinemata-baseline.json:" not in out
+    assert ".config/kinemata/baseline.yap:" not in out
     assert "baseline: 1 accepted finding(s)" in out
 
 
 def test_a_relocated_baseline_is_recognized_where_it_went(tmp_path, capsys):
     config = project(
-        tmp_path, extra='baseline = "state/accepted.json"', source="frobnicate()\n"
+        tmp_path, extra='baseline = "state/accepted.yap"', source="frobnicate()\n"
     )
     (tmp_path / "state").mkdir()
     assert main(["baseline", "-c", config, "--record", "--until", "2099-01-01"]) == 0
     capsys.readouterr()
     status, out = run(capsys, "check", "-c", config)
     assert status == 0, out
-    assert "state/accepted.json:" not in out
+    assert "state/accepted.yap:" not in out
 
 
 def test_the_ratchet_directory_is_not_scanned(tmp_path, capsys):

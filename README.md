@@ -349,12 +349,15 @@ kinemata baseline --record --until 2026-12-01 --by "Jei" \
 kinemata check               # green, and still red for anything new
 ```
 
-**`--until` is required.** A baseline is an allowlist, and one that cannot lapse
-is a decision nobody revisits — the same rule a promise follows, applied to the
-mechanism that admits to being an allowlist in the next paragraph. On that date
-`check` fails with nothing new, saying so: the exemptions are still in force and
-nobody has looked at them since the day somebody said they would. Extend it
-deliberately, or drive the list down. A note must be signed.
+**A new decision requires `--until`.** A baseline is an allowlist, and one that cannot lapse
+is a decision nobody revisits. The last valid day is inclusive: **after** that date `check`
+fails with nothing new, including expired scopes that were deleted or not scanned by this
+run. Extend a selected scope deliberately, or drive the list down. A note must be signed.
+
+New baselines use the literal Yapyon record at `.config/kinemata/baseline.yap`, relative to
+the project root. Legacy JSON is still readable, but writers require an explicit verified
+conversion; reads never migrate, and two owners are refused. The reference sheet's
+**Baseline migration** section gives the safe transition and relocated-path contract.
 
 **Keep your configuration in the repository, not in a scratch directory.** Not
 because a scan is precious — because **a number is only meaningful alongside the
@@ -382,10 +385,13 @@ that writes the file.
 **`-r NAME` narrows a write to what that registry owns.** `kinemata baseline
 -r claims --record` rewrites the documentation's records and locks and carries
 every other record and lock over unchanged — asked for by an adopter who wanted
-only their claim records and got every registry's locks as well. One `--until`,
-`--by` and `--note` govern the whole file, so while anything else is carried a
-narrowed write keeps them: one that would change them is refused, and so is one
-over a lapsed or unreadable file. A path still cannot narrow a write, since it
+only their claim records and got every registry's locks as well. Dates, signatures and
+notes are now **independently scoped**: `--until`, `--by` and `--note` change only the
+selected decision. Omitted values inherit that scope's unique prior values; a new scope,
+conflicting inherited values, or an expired selected date requires an explicit decision.
+Renewing an expired scope does not renew an unrelated expired one. `--prune` never renews
+any date or changes locks. An unreadable file still refuses a scoped write; only a full
+explicit `--record` can reconstruct it. A path still cannot narrow a write, since it
 narrows every check at once and judges none of them completely.
 
 **The same file locks what each gate covers.** `--record` also writes, from the
@@ -631,7 +637,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1767 tests**, and
+The companion guard is a number with an oracle. This suite is **1844 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

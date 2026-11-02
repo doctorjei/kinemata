@@ -15,6 +15,8 @@ include .config/kinemata/general.yap
 # The config's attestations travel with it: without them, two README lines the
 # config's own `claims` vouches for read as dead commits away from this tree.
 include .config/kinemata/attestations.yap
+# Accepted debt must travel with the configuration without a re-record or renewal.
+include .config/kinemata/baseline.yap
 include AIPOLICY.md
 include CHANGELOG.md
 # Reader-facing registry sources travel with the declared source pointers.

@@ -248,7 +248,7 @@ def test_baseline_record_includes_strays(tmp_path):
     declare(tmp_path, source='NAME = "app.name"\nOLD = "app.legacy"\n')
     main(["baseline", "-c", cfg(tmp_path), "--record", "--until", "2099-01-01"])
 
-    loaded = Baseline.load(tmp_path / ".kinemata-baseline.json")
+    loaded = Baseline.load(tmp_path / ".config/kinemata/baseline.yap")
     assert [item.registry for item in loaded.accepted] == ["undeclared:keyspace"]
     assert loaded.accepted[0].entry_id == "app.legacy"
 

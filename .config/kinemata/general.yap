@@ -406,9 +406,9 @@ registry:
       # reads one filename while `--record` writes another is a gate with an
       # exemption list it never loads.
       - id: "BASELINE_NAME"
-        antipatterns: ["\\.kinemata-baseline\\.json"]
+        antipatterns: ["\\.config/kinemata/baseline\\.yap", "\\.kinemata-baseline\\.json"]
         home: ["src/kinemata/baseline.py"]
-        note: "the baseline filename -- interpolate, don't respell"
+        note: "canonical and legacy baseline filenames -- interpolate, don't respell"
 
       # The projection budget. A second copy of the number is how a budget and the
       # check that enforces it drift apart.

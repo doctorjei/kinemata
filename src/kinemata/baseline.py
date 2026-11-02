@@ -45,12 +45,15 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import yapyon
 
 from .bypass import Bypass, is_strays_scope
 from .coverage import Covered
@@ -61,16 +64,15 @@ from .shape import is_shape_scope
 if TYPE_CHECKING:
     from .attestations import Attestation
 
-#: Where a project's accepted findings live when it does not say otherwise.
-#: Dotted and in the project root: it belongs to the repository, not to a
-#: person, and it must appear in diffs.
-BASELINE_NAME = ".kinemata-baseline.json"
+#: Repository-owned configuration, relative to the resolved project root.
+BASELINE_NAME = ".config/kinemata/baseline.yap"
+LEGACY_BASELINE_NAME = ".kinemata-baseline.json"
 
-#: JSON, though every other file this project reads is TOML. The baseline is
-#: machine-written and the standard library has no TOML writer -- hand-rolling
-#: one would be a second spelling of a format we otherwise only read, which is
-#: the duplication this package exists to report.
-FORMAT_VERSION = 1
+#: Independently dated scope envelopes. Version 1's JSON is read, never written.
+FORMAT_VERSION = 2
+LEGACY_FORMAT_VERSION = 1
+_SCOPE_KEYS = {"until", "by", "note", "scans", "findings", "coverage", "populations"}
+_FINDING_KEYS = {"registry", "entry", "antipattern", "path", "text"}
 
 #: Characters of matched text kept in a fingerprint. Long enough to tell two
 #: sites apart, short enough that an edit at the far end of a long line does not
@@ -86,6 +88,37 @@ class BaselineError(Exception):
     Raised rather than ignored. An unreadable baseline could mean no exemptions
     or every exemption, and guessing either way is worse than stopping.
     """
+
+
+def baseline_path(root: Path, explicit: str | None = None) -> Path:
+    """Read either default owner, never choose between two of them.
+
+    An explicit relocated path still names exactly that file. Its sibling with
+    the other supported suffix cannot be a second owner during a migration.
+    Discovery never converts, even when it finds only the legacy file.
+    """
+    canonical, legacy = root / BASELINE_NAME, root / LEGACY_BASELINE_NAME
+    path = canonical if explicit is None else root / explicit
+    if path.resolve() in (canonical.resolve(), legacy.resolve()):
+        existing = [owner for owner in (canonical, legacy)
+                    if owner.exists() or owner.is_symlink()]
+        if len(existing) > 1:
+            raise BaselineError(
+                f"duplicate baseline owners: {canonical} and {legacy}. Verify the "
+                "converted file and remove the legacy owner deliberately; neither "
+                "file has been selected or changed."
+            )
+        if explicit is not None and path.resolve() == legacy.resolve():
+            return path
+        return existing[0] if existing else path
+    if path.suffix in (".json", ".yap"):
+        other = path.with_suffix(".json" if path.suffix == ".yap" else ".yap")
+        if (path.exists() or path.is_symlink()) and (other.exists() or other.is_symlink()):
+            raise BaselineError(
+                f"duplicate baseline owners: {path} and {other}. Verify the "
+                "conversion and remove the old owner deliberately."
+            )
+    return path
 
 
 def normalize(text: str) -> str:
@@ -296,45 +329,116 @@ class Shrink:
         return f"{self.key}: {len(self.lost)} row(s) no longer covered: {shown}"
 
 
-@dataclass
+@dataclass(frozen=True)
+class Scope:
+    """One dated decision over explicit scan scopes, locks and populations.
+
+    A full recording may decide several scopes together. A narrowed recording
+    partitions this envelope using the scans' existing ownership answers, not
+    another parser for names such as a shape rule containing a colon. The part
+    it did not scan keeps its date, signature and note, even when expired.
+    """
+
+    until: date | None
+    by: str = ""
+    note: str = ""
+    scans: tuple[str, ...] = ()
+    accepted: tuple[Accepted, ...] = ()
+    coverage: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    populations: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(init=False)
 class Baseline:
-    """Accepted findings, loaded from or written to one file.
+    """Accepted debt and coverage locks, with independently renewable dates.
 
-    **The list carries the date it lapses**, for the reason the README already
-    admitted about it: a baseline is an allowlist, and an allowlist that cannot
-    expire is a decision nobody revisits. Every other deferral this package
-    understands names its own end -- a promised path, an open question -- and
-    an accepted finding is the same shape: *not now*, which is only honest with
-    a *when*.
-
-    ``until`` is not a repair estimate. It is when somebody looks at the list
-    again: extend it deliberately, or drive it down.
+    ``until`` is when somebody revisits a decision, not a repair estimate. The
+    flat views retain the matching/coverage API; the dated envelopes are the
+    source of truth, so pruning cannot accidentally collapse their clocks.
     """
 
     path: Path
-    accepted: tuple[Accepted, ...] = ()
-    until: date | None = None
-    #: Who accepted these, and why. ``by`` is required when there is a note, as
-    #: it is on a promise: an unsigned reason is a reason with nobody behind it.
-    by: str = ""
-    note: str = ""
-    #: What each check covered when this was recorded, by coverage key -- the
-    #: rows a parity declaration compares, and how. **A lock rather than an
-    #: exemption**: a gate fails when a run covers less than this, so a check
-    #: narrowed by an edit to its declaration cannot pass on what is left. Empty
-    #: until a ``--record`` writes it, which is also every baseline written
-    #: before the lock existed -- those lock nothing and fail nothing.
-    coverage: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    #: Each population's declaration when this was recorded, by source -- a
-    #: registry's or a probe's table, as :func:`kinemata.coverage.fingerprint`.
-    #: While it still matches, a locked row gone from the data is a data edit
-    #: and passes. Empty in a lock recorded before 2026-09-26, which is judged
-    #: strictly, as it was then.
-    populations: Mapping[str, str] = field(default_factory=dict)
-    #: The project's attestations, consulted by :meth:`split` before any record.
-    #: **Never written here** -- they live in their own hand-written file, and a
-    #: baseline that saved them would turn a statement of correctness into debt.
-    attestations: tuple[Attestation, ...] = ()
+    scopes: tuple[Scope, ...]
+    #: Consulted first by split, never serialized as debt.
+    attestations: tuple[Attestation, ...]
+
+    def __init__(
+        self,
+        path: str | Path,
+        accepted: tuple[Accepted, ...] = (),
+        until: date | None = None,
+        by: str = "",
+        note: str = "",
+        coverage: Mapping[str, tuple[str, ...]] | None = None,
+        populations: Mapping[str, str] | None = None,
+        attestations: tuple[Attestation, ...] = (),
+        *,
+        scopes: Iterable[Scope] | None = None,
+    ) -> None:
+        self.path = Path(path)
+        self.attestations = attestations
+        if scopes is not None:
+            self.scopes = tuple(scopes)
+        elif accepted or until is not None or by or note or coverage or populations:
+            self.scopes = (Scope(
+                until=until, by=by, note=note,
+                scans=tuple(sorted({item.registry for item in accepted})),
+                accepted=accepted, coverage=coverage or {}, populations=populations or {},
+            ),)
+        else:
+            self.scopes = ()
+
+    @property
+    def accepted(self) -> tuple[Accepted, ...]:
+        return tuple(item for scope in self.scopes for item in scope.accepted)
+
+    @property
+    def coverage(self) -> Mapping[str, tuple[str, ...]]:
+        """The recorded coverage lock; an unrecorded baseline locks nothing."""
+        return {key: rows for scope in self.scopes for key, rows in scope.coverage.items()}
+
+    @property
+    def populations(self) -> Mapping[str, str]:
+        """Declaration fingerprints, never regenerated by conversion or prune."""
+        return {key: value for scope in self.scopes
+                for key, value in scope.populations.items()}
+
+    @property
+    def until(self) -> date | None:
+        """A shared date only when there is one. Divergent scopes have no global date."""
+        values = {scope.until for scope in self.scopes}
+        return values.pop() if len(values) == 1 else None
+
+    @property
+    def by(self) -> str:
+        values = {scope.by for scope in self.scopes}
+        return values.pop() if len(values) == 1 else ""
+
+    @property
+    def note(self) -> str:
+        values = {scope.note for scope in self.scopes}
+        return values.pop() if len(values) == 1 else ""
+
+    def dates(self, records: Collection[str] | None = None) -> str:
+        """Readable decisions, optionally only those carrying the named debt."""
+        scopes = [scope for scope in self.scopes if records is None or any(
+            item.registry in records for item in scope.accepted
+        )]
+        decisions = sorted({(scope.until.isoformat(), scope.by)
+                            for scope in scopes if scope.until is not None})
+        def shown(until: str, by: str) -> str:
+            return f"until {until}" + (f" ({by})" if by else "")
+
+        if len(decisions) <= 1:
+            return "; ".join(shown(until, by) for until, by in decisions)
+        def label(scope: Scope) -> str:
+            names = scope.scans or tuple(scope.coverage) or tuple(scope.populations)
+            return ", ".join(names) or "empty acceptance"
+
+        return "; ".join(
+            f"{label(scope)}: {shown(scope.until.isoformat(), scope.by)}"
+            for scope in scopes if scope.until is not None
+        )
 
     def shrunk(
         self,
@@ -395,26 +499,73 @@ class Baseline:
         deletes everything else in it; carrying the rest is what lets the
         narrowed run write at all.
         """
-        return Baseline(
-            path=self.path,
-            accepted=tuple(item for item in self.accepted
-                           if item.registry not in judged),
-            until=self.until,
-            by=self.by,
-            note=self.note,
-            coverage={key: rows for key, rows in self.coverage.items()
-                      if not owned(key)},
-            populations={key: print_ for key, print_ in self.populations.items()
-                         if key not in sources},
-        )
+        scopes = []
+        for scope in self.scopes:
+            kept = replace(
+                scope,
+                scans=tuple(name for name in scope.scans if name not in judged),
+                accepted=tuple(item for item in scope.accepted if item.registry not in judged),
+                coverage={key: rows for key, rows in scope.coverage.items() if not owned(key)},
+                populations={key: value for key, value in scope.populations.items()
+                             if key not in sources},
+            )
+            if kept == scope or kept.scans or kept.accepted or kept.coverage or kept.populations:
+                scopes.append(kept)
+        return Baseline(self.path, scopes=scopes, attestations=self.attestations)
+
+    def selected(
+        self, judged: Collection[str], owned: Callable[[str], bool], sources: Collection[str]
+    ) -> tuple[Scope, ...]:
+        """The old decisions a scoped writer is actually replacing."""
+        return tuple(scope for scope in self.scopes if (
+            any(name in judged for name in scope.scans)
+            or any(item.registry in judged for item in scope.accepted)
+            or any(owned(key) for key in scope.coverage)
+            or any(key in sources for key in scope.populations)
+        ))
+
+    def pruned(
+        self, findings: Iterable[tuple[str, Bypass]], judged: Collection[str] | None = None
+    ) -> Baseline:
+        """Lower only judged finding counts; keep every clock, lock and fingerprint."""
+        counts = Counter(_record(name, hit).key for name, hit in findings)
+        scopes = []
+        for scope in self.scopes:
+            kept = []
+            for item in scope.accepted:
+                if judged is not None and item.registry not in judged:
+                    kept.append(item)
+                    continue
+                count = min(item.count, counts[item.key])
+                counts[item.key] -= count
+                if count:
+                    kept.append(replace(item, count=count))
+            scopes.append(replace(scope, accepted=tuple(kept)))
+        return Baseline(self.path, scopes=scopes, attestations=self.attestations)
 
     @property
     def empty(self) -> bool:
-        """Nothing accepted, locked or fingerprinted."""
-        return not (self.accepted or self.coverage or self.populations)
+        """No dated ownership, including scopes whose findings are all gone."""
+        return not self.scopes
+
+    def expired(
+        self, today: date | None = None, records: Collection[str] | None = None
+    ) -> tuple[date, ...]:
+        """Expired decisions; ``records`` retains claims' own-debt lapse policy.
+
+        With no filter this is check's global backstop, including empty, deleted
+        and coverage-only scopes. Other gates do not acquire a new expiry policy.
+        The last valid day is inclusive, as it was for version 1.
+        """
+        now = today or date.today()
+        return tuple(sorted({scope.until for scope in self.scopes
+                             if scope.until is not None and scope.until < now
+                             and (records is None or any(
+                                 item.registry in records for item in scope.accepted
+                             ))}))
 
     def lapsed(self, today: date | None = None) -> bool:
-        return self.until is not None and self.until < (today or date.today())
+        return bool(self.expired(today))
 
     @property
     def size(self) -> int:
@@ -432,125 +583,131 @@ class Baseline:
 
     @classmethod
     def load(cls, path: str | Path) -> Baseline:
-        """Read a baseline. A missing file is an empty one, not an error.
-
-        Missing means *not yet recorded*, and that state has to be reachable:
-        the first ``--record`` writes it. A file that exists but cannot be read
-        is different, and raises.
-        """
+        """Read literal Yapyon v2 or legacy JSON v1, without migrating either."""
         path = Path(path)
-        if not path.is_file():
+        if not path.exists() and not path.is_symlink():
             return cls(path=path)
         try:
-            document = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            text = path.read_text(encoding="utf-8")
+            document = (yapyon.loads_record(text, source=str(path))
+                        if path.suffix == ".yap" else json.loads(text))
+        except (OSError, UnicodeError, json.JSONDecodeError, yapyon.AkanError) as exc:
             raise BaselineError(f"cannot read baseline {path}: {exc}") from exc
+        return cls._document(path, document, legacy=path.suffix != ".yap")
 
-        raw_until = document.get("until")
-        if not raw_until:
-            raise BaselineError(
-                f"{path}: this baseline names no date it lapses. Every finding "
-                "in it is exempt on a decision nobody has to revisit. "
-                "Re-record it with --until YYYY-MM-DD."
-            )
-        try:
-            until = date.fromisoformat(str(raw_until))
-        except ValueError as exc:
-            raise BaselineError(
-                f"{path}: 'until' is {raw_until!r}, which is not a date. "
-                "Write it as YYYY-MM-DD."
-            ) from exc
-
+    @classmethod
+    def _document(cls, path: Path, document: object, *, legacy: bool = False) -> Baseline:
+        expected = LEGACY_FORMAT_VERSION if legacy else FORMAT_VERSION
+        if not isinstance(document, dict):
+            raise BaselineError(f"{path}: baseline must be a record mapping")
         version = document.get("version")
-        if version != FORMAT_VERSION:
+        if type(version) is not int or version != expected:
             raise BaselineError(
-                f"{path}: baseline format version {version!r}, expected "
-                f"{FORMAT_VERSION}. Re-record it rather than editing by hand."
-            )
-        records = []
-        for index, raw in enumerate(document.get("findings", [])):
-            try:
-                records.append(
-                    Accepted(
-                        registry=str(raw["registry"]),
-                        entry_id=str(raw["entry"]),
-                        antipattern=str(raw["antipattern"]),
-                        path=str(raw["path"]),
-                        text=str(raw["text"]),
-                        count=int(raw.get("count", 1)),
-                    )
-                )
-            except (KeyError, TypeError, ValueError) as exc:
-                raise BaselineError(
-                    f"{path}: finding {index} is malformed: {exc}"
-                ) from exc
-        raw_coverage = document.get("coverage", {})
-        if not isinstance(raw_coverage, dict) or not all(
-            isinstance(ids, list) and all(isinstance(i, str) for i in ids)
-            for ids in raw_coverage.values()
-        ):
-            raise BaselineError(
-                f"{path}: 'coverage' must map each key to a list of identifiers. "
+                f"{path}: baseline format version {version!r}, expected {expected}. "
                 "Re-record it rather than editing by hand."
             )
-        raw_populations = document.get("populations", {})
-        if not isinstance(raw_populations, dict) or not all(
-            isinstance(value, str) for value in raw_populations.values()
+        if legacy:
+            _keys(document, {"version"} | (_SCOPE_KEYS - {"scans"}), str(path))
+            scope = _read_scope(document, str(path), legacy=True)
+            return cls(path, scopes=(scope,))
+        _keys(document, {"version", "scopes"}, str(path))
+        raw = document.get("scopes")
+        if not isinstance(raw, list) or not raw:
+            raise BaselineError(f"{path}: 'scopes' must be a nonempty list of dated scopes")
+        scopes = tuple(_read_scope(value, f"{path}: scope {index + 1}")
+                       for index, value in enumerate(raw))
+        for label, groups in (
+            ("scan", (scope.scans for scope in scopes)),
+            ("coverage", (scope.coverage for scope in scopes)),
+            ("population", (scope.populations for scope in scopes)),
         ):
-            raise BaselineError(
-                f"{path}: 'populations' must map each source to a fingerprint. "
-                "Re-record it rather than editing by hand."
-            )
-        return cls(
-            path=path,
-            accepted=tuple(records),
-            until=until,
-            by=str(document.get("by", "")),
-            note=str(document.get("note", "")),
-            coverage={str(key): tuple(ids) for key, ids in raw_coverage.items()},
-            populations={str(key): value for key, value in raw_populations.items()},
-        )
+            seen: set[str] = set()
+            for names in groups:
+                for name in names:
+                    if name in seen:
+                        raise BaselineError(f"{path}: duplicate {label} owner {name!r}")
+                    seen.add(name)
+        return cls(path, scopes=scopes)
 
-    def save(self) -> None:
-        """Write the baseline, sorted so a diff shows only what changed."""
-        findings = []
-        for item in sorted(self.accepted, key=lambda r: r.key):
-            written: dict[str, str | int] = {
-                "registry": item.registry,
-                "entry": item.entry_id,
-                "antipattern": item.antipattern,
-                "path": item.path,
-                "text": item.text,
-            }
-            if item.count > 1:
-                written["count"] = item.count
-            findings.append(written)
-        if self.until is None:
+    def document(self) -> dict[str, object]:
+        """The literal v2 representation, with no attestation or renewed metadata."""
+        if not self.scopes or any(scope.until is None for scope in self.scopes):
             raise BaselineError(
                 f"{self.path}: refusing to write a baseline with no date it "
                 "lapses. Give --until YYYY-MM-DD."
             )
-        if self.note and not self.by:
+        return {"version": FORMAT_VERSION,
+                "scopes": [_scope_document(scope) for scope in self.scopes]}
+
+    def writable(self) -> None:
+        """Legacy writers refuse explicitly instead of changing format in place."""
+        if self.path.suffix != ".yap":
             raise BaselineError(
-                f"{self.path}: the note on this baseline is unsigned. Give "
-                "--by as well, so a later reader knows whose decision it was."
+                f"{self.path}: legacy JSON baselines are read-only. Convert explicitly "
+                "with Baseline.load(old_path).migrate(new_yap_path), verify it, then "
+                "remove the legacy owner and update [project] baseline if relocated. "
+                "See docs/introduction.md, Baseline migration. No file was changed."
             )
-        document: dict[str, object] = {
-            "version": FORMAT_VERSION,
-            "until": self.until.isoformat(),
-        }
-        if self.by:
-            document["by"] = self.by
-        if self.note:
-            document["note"] = self.note
-        if self.coverage:
-            document["coverage"] = {
-                key: sorted(ids) for key, ids in sorted(self.coverage.items())
-            }
-        if self.populations:
-            document["populations"] = dict(sorted(self.populations.items()))
-        document["findings"] = findings
-        self.path.write_text(json.dumps(document, indent=2) + "\n")
+
+    def save(self, *, exclusive: bool = False) -> None:
+        """Validate a public-library round trip before an atomic canonical write."""
+        self.writable()
+        document = self.document()
+        try:
+            text = yapyon.dumps(document)
+            parsed = yapyon.loads_record(text, source=str(self.path))
+            self._document(self.path, parsed)
+            if parsed != document:
+                raise BaselineError(f"{self.path}: refusing a lossy baseline serialization")
+        except yapyon.AkanError as exc:
+            raise BaselineError(f"{self.path}: cannot serialize baseline: {exc}") from exc
+        temporary: Path | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if exclusive:
+                with self.path.open("x", encoding="utf-8") as stream:
+                    stream.write(text)
+            else:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=self.path.parent,
+                    prefix=f".{self.path.name}.", delete=False,
+                ) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(text)
+                temporary.replace(self.path)
+        except (OSError, UnicodeError) as exc:
+            raise BaselineError(f"cannot write baseline {self.path}: {exc}") from exc
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def migrate(self, destination: str | Path) -> Baseline:
+        """Explicit lossless conversion, never deleting the source or overwriting a target.
+
+        Both owners deliberately remain until the operator verifies and removes
+        the old one. Ordinary discovery refuses that interval. Even an expired
+        legacy file keeps its original date; conversion is not a recording.
+        """
+        if self.path.suffix == ".yap":
+            raise BaselineError(f"{self.path}: already a Yapyon baseline")
+        try:
+            before = self.path.read_bytes()
+            current = Baseline.load(self.path)
+            if current.document() != self.document():
+                raise BaselineError(
+                    f"{self.path}: changed since it was loaded; reload before migrating"
+                )
+            migrated = Baseline(destination, scopes=self.scopes)
+            migrated.save(exclusive=True)
+            verified = Baseline.load(migrated.path)
+            if verified.document() != self.document() or self.path.read_bytes() != before:
+                raise BaselineError(
+                    f"{self.path}: migration verification failed; the legacy owner "
+                    "was not removed. Inspect both files before proceeding."
+                )
+        except (OSError, UnicodeError) as exc:
+            raise BaselineError(f"cannot migrate baseline {self.path}: {exc}") from exc
+        return verified
 
     def split(
         self,
@@ -652,6 +809,107 @@ class Baseline:
         )
 
 
+def _keys(raw: Mapping, allowed: set[str], where: str) -> None:
+    if not all(isinstance(key, str) for key in raw) or set(raw) - allowed:
+        raise BaselineError(
+            f"{where}: unknown or non-string baseline keys; expected {sorted(allowed)}"
+        )
+
+
+def _read_scope(raw: object, where: str, *, legacy: bool = False) -> Scope:
+    if not isinstance(raw, dict):
+        raise BaselineError(f"{where}: a scope must be a record mapping")
+    if not legacy:
+        _keys(raw, _SCOPE_KEYS, where)
+        # A scoped writer must not carry damaged outside debt as an empty list.
+        if "findings" not in raw:
+            raise BaselineError(
+                f"{where}: missing required 'findings' list; use [] for an empty scope"
+            )
+    raw_until = raw.get("until")
+    if not raw_until:
+        raise BaselineError(
+            f"{where}: this baseline names no date it lapses. "
+            "Re-record it with --until YYYY-MM-DD."
+        )
+    try:
+        if not isinstance(raw_until, str):
+            raise ValueError
+        until = date.fromisoformat(raw_until)
+    except ValueError as exc:
+        raise BaselineError(f"{where}: 'until' is {raw_until!r}, which is not a date. "
+                            "Write it as YYYY-MM-DD.") from exc
+    by, note = raw.get("by", ""), raw.get("note", "")
+    if not isinstance(by, str) or not isinstance(note, str):
+        raise BaselineError(f"{where}: 'by' and 'note' must be strings")
+    if note and not by:
+        raise BaselineError(f"{where}: the note on this baseline is unsigned. Give --by as well.")
+    records = []
+    findings = raw.get("findings", [])
+    if not isinstance(findings, list):
+        raise BaselineError(f"{where}: findings must be a list")
+    for index, item in enumerate(findings):
+        label = f"{where}: finding {index}"
+        if not isinstance(item, dict):
+            raise BaselineError(f"{label} is malformed: expected a mapping")
+        _keys(item, _FINDING_KEYS | {"count"}, label)
+        if not _FINDING_KEYS <= item.keys() or not all(
+            isinstance(item[key], str) for key in _FINDING_KEYS
+        ):
+            raise BaselineError(f"{label} is malformed: finding fields must be strings")
+        count = item.get("count", 1)
+        if type(count) is not int or count <= 0:
+            raise BaselineError(f"{label}: count must be a positive integer")
+        records.append(Accepted(item["registry"], item["entry"], item["antipattern"],
+                                item["path"], item["text"], count))
+    coverage = raw.get("coverage", {})
+    if not isinstance(coverage, dict) or not all(
+        isinstance(key, str) and isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+        for key, ids in coverage.items()
+    ):
+        raise BaselineError(f"{where}: 'coverage' must map each key to a list of identifiers")
+    populations = raw.get("populations", {})
+    if not isinstance(populations, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in populations.items()
+    ):
+        raise BaselineError(f"{where}: 'populations' must map each source to a fingerprint")
+    scans = (sorted({item.registry for item in records}) if legacy else raw.get("scans"))
+    if not isinstance(scans, list) or not all(isinstance(name, str) for name in scans):
+        raise BaselineError(f"{where}: 'scans' must be a list of finding-source scopes")
+    if len(set(scans)) != len(scans):
+        raise BaselineError(f"{where}: duplicate scan owner in 'scans'")
+    if any(item.registry not in scans for item in records):
+        raise BaselineError(f"{where}: a finding's source must belong to this scope's 'scans'")
+    return Scope(until, by, note, tuple(scans), tuple(records),
+                 {key: tuple(ids) for key, ids in coverage.items()}, dict(populations))
+
+
+def _scope_document(scope: Scope) -> dict[str, object]:
+    written: dict[str, object] = {
+        "until": scope.until.isoformat() if scope.until is not None else None,
+    }
+    if scope.by:
+        written["by"] = scope.by
+    if scope.note:
+        written["note"] = scope.note
+    written["scans"] = list(scope.scans)
+    findings = []
+    for item in scope.accepted:
+        finding: dict[str, object] = {
+            "registry": item.registry, "entry": item.entry_id,
+            "antipattern": item.antipattern, "path": item.path, "text": item.text,
+        }
+        if item.count != 1:
+            finding["count"] = item.count
+        findings.append(finding)
+    written["findings"] = findings
+    if scope.coverage:
+        written["coverage"] = {key: list(ids) for key, ids in scope.coverage.items()}
+    if scope.populations:
+        written["populations"] = dict(scope.populations)
+    return written
+
+
 def record(
     path: str | Path,
     findings: Iterable[tuple[str, Bypass]],
@@ -661,6 +919,7 @@ def record(
     note: str = "",
     coverage: Mapping[str, Covered | Iterable[str]] | None = None,
     populations: Mapping[str, str] | None = None,
+    scans: Iterable[str] = (),
 ) -> Baseline:
     """Build a baseline covering exactly ``findings``, and the date it lapses.
 
@@ -704,7 +963,8 @@ def record(
                 prints[held.source] = held.fingerprint
         else:
             locked[key] = tuple(sorted(set(held)))
-    return Baseline(
-        path=Path(path), accepted=accepted, until=until, by=by, note=note,
-        coverage=locked, populations=prints,
-    )
+    return Baseline(path, scopes=(Scope(
+        until=until, by=by, note=note,
+        scans=tuple(sorted(set(scans) | {item.registry for item in accepted})),
+        accepted=accepted, coverage=locked, populations=prints,
+    ),))

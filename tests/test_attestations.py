@@ -13,6 +13,7 @@ import subprocess
 import textwrap
 
 import pytest
+import yapyon
 
 from kinemata.attestations import ATTESTATIONS_PATH
 from kinemata.cli import main
@@ -186,7 +187,9 @@ def test_record_never_writes_an_attested_finding_as_debt(tmp_path, capsys):
     config = project(tmp_path, source=CODE["text"] + "\nfrobnicate(1)\n")
     attest(tmp_path, CODE)
     assert main(["baseline", "-c", config, "--record", "--until", "2099-01-01"]) == 0
-    recorded = json.loads((tmp_path / ".kinemata-baseline.json").read_text())
+    recorded = yapyon.loads_record(
+        (tmp_path / ".config/kinemata/baseline.yap").read_text()
+    )["scopes"][0]
     texts = [finding["text"] for finding in recorded["findings"]]
     assert "frobnicate(1)" in texts
     # Not `CODE["text"] not in texts`: a record holds the line normalized, so
@@ -200,7 +203,9 @@ def test_a_narrowed_record_never_writes_one_either(tmp_path, capsys):
     attest(tmp_path, CODE)
     assert main(["baseline", "-c", config, "-r", "words", "--record",
                  "--until", "2099-01-01"]) == 0
-    recorded = json.loads((tmp_path / ".kinemata-baseline.json").read_text())
+    recorded = yapyon.loads_record(
+        (tmp_path / ".config/kinemata/baseline.yap").read_text()
+    )["scopes"][0]
     texts = [finding["text"] for finding in recorded["findings"]]
     assert "frobnicate(1)" in texts
     assert not any("vendor" in text for text in texts)

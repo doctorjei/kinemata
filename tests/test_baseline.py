@@ -14,6 +14,7 @@ import textwrap
 from datetime import date
 
 import pytest
+import yapyon
 
 from kinemata.baseline import Baseline, BaselineError, record
 from kinemata.bypass import Bypass
@@ -56,7 +57,7 @@ def test_a_finding_that_moved_down_the_file_is_still_the_same_finding(tmp_path):
     A baseline that reported those as new findings would be re-recorded
     reflexively, and a re-record absorbs whatever else arrived in that commit.
     """
-    base = record(tmp_path / "b.json", one(hit(line=10)), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(line=10)), until=LATER)
     split = base.split(one(hit(line=847)))
     assert not split.new
     assert len(split.accepted) == 1
@@ -64,7 +65,7 @@ def test_a_finding_that_moved_down_the_file_is_still_the_same_finding(tmp_path):
 
 def test_re_indenting_does_not_make_a_finding_new(tmp_path):
     """Wrapping a block in an ``if`` re-indents every line inside it."""
-    base = record(tmp_path / "b.json", one(hit(text='p = root / "box.yaml"')), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text='p = root / "box.yaml"')), until=LATER)
     split = base.split(one(hit(text='        p = root / "box.yaml"')))
     assert not split.new
 
@@ -73,7 +74,7 @@ def test_the_same_bypass_in_another_file_is_a_new_finding(tmp_path):
     """Scope. kanibako-cli's own tripwire watched one module and missed eight
     sites in six others (``42ece129``); a baseline keyed without the path would
     reproduce that failure on purpose."""
-    base = record(tmp_path / "b.json", one(hit(path="src/app.py")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(path="src/app.py")), until=LATER)
     split = base.split(one(hit(path="src/other.py")))
     assert len(split.new) == 1
     assert len(split.stale) == 1
@@ -84,7 +85,7 @@ def test_a_fourth_copy_of_three_accepted_sites_is_an_increase(tmp_path):
     other. A single record exempting a file's every future repetition of the
     same literal is the allowlist absorbing new findings."""
     text = 'p = root / "box.yaml"'
-    base = record(tmp_path / "b.json",
+    base = record(tmp_path / "b.yap",
                   one(*[hit(line=n, text=text) for n in (1, 2, 3)]), until=LATER)
     assert base.size == 3
     assert len(base.accepted) == 1  # one record, count 3
@@ -103,7 +104,7 @@ def test_rewriting_the_line_reports_it_as_new(tmp_path):
     over-reports. Measured against real history in
     ``test_corpus_validation.py``.
     """
-    base = record(tmp_path / "b.json", one(hit(text='p = root / "box.yaml"')), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text='p = root / "box.yaml"')), until=LATER)
     split = base.split(one(hit(text='p = root / "box.yaml" if flag else None')))
     assert len(split.new) == 1
 
@@ -119,7 +120,7 @@ def test_rewriting_the_line_reports_it_as_new(tmp_path):
 
 
 def test_a_reworded_line_is_paired_with_the_record_it_came_from(tmp_path):
-    base = record(tmp_path / "b.json", one(hit(text='p = root / "box.yaml"')), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text='p = root / "box.yaml"')), until=LATER)
     split = base.split(one(hit(text='p = root / "box.yaml" if flag else None')))
     [(record_, (_, finding))] = split.reworded
     assert record_.text == 'p = root / "box.yaml"'
@@ -129,7 +130,7 @@ def test_a_reworded_line_is_paired_with_the_record_it_came_from(tmp_path):
 def test_a_genuinely_new_finding_is_not_paired_with_anything(tmp_path):
     """The negative control, and the one that decides whether this is worth
     printing: a new site in a file with no stale record explains nothing."""
-    base = record(tmp_path / "b.json", one(hit()), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit()), until=LATER)
     split = base.split(one(hit(), hit(path="src/other.py")))
     assert len(split.new) == 1
     assert split.reworded == ()
@@ -139,7 +140,7 @@ def test_a_fixed_finding_alone_is_not_a_rewording(tmp_path):
     """A stale record with no new finding beside it is work, not an edit. A
     pair needs both halves, which is what keeps this from re-reading every
     driven-down exemption as churn."""
-    base = record(tmp_path / "b.json", one(hit(), hit(path="src/other.py")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(), hit(path="src/other.py")), until=LATER)
     split = base.split(one(hit()))
     assert len(split.stale) == 1
     assert split.reworded == ()
@@ -148,7 +149,7 @@ def test_a_fixed_finding_alone_is_not_a_rewording(tmp_path):
 def test_a_rewording_stays_in_new_and_in_stale(tmp_path):
     """A view, never a fourth category. The gate reads `new` and must see the
     finding there; `--prune` reads `stale` and must still drop the record."""
-    base = record(tmp_path / "b.json", one(hit(text="one")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text="one")), until=LATER)
     split = base.split(one(hit(text="two")))
     assert len(split.new) == len(split.stale) == len(split.reworded) == 1
 
@@ -157,7 +158,7 @@ def test_pairing_consumes_like_the_matching_it_shadows(tmp_path):
     """One record and two new findings at a site: one is explained, one is not.
     Pairing that did not consume would report both as reworded and tell a
     reader that a finding they have never accepted is an old one."""
-    base = record(tmp_path / "b.json", one(hit(text="one")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text="one")), until=LATER)
     split = base.split(one(hit(line=1, text="two"), hit(line=2, text="three")))
     assert len(split.new) == 2
     assert len(split.reworded) == 1
@@ -167,7 +168,7 @@ def test_a_move_to_another_file_is_not_a_rewording(tmp_path):
     """The path is in the pairing key for the reason it is in the record's own:
     a finding that moved to another file is a new site, and kanibako-cli's
     tripwire failed by being scoped to one module."""
-    base = record(tmp_path / "b.json", one(hit(text="one")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(text="one")), until=LATER)
     split = base.split(one(hit(path="src/other.py", text="two")))
     assert len(split.new) == 1
     assert split.reworded == ()
@@ -178,7 +179,7 @@ def test_a_move_to_another_file_is_not_a_rewording(tmp_path):
 
 def test_a_fixed_bypass_becomes_stale_and_is_not_an_error(tmp_path):
     """Work that removes a finding must never fail the build."""
-    base = record(tmp_path / "b.json", one(hit(), hit(path="src/other.py")), until=LATER)
+    base = record(tmp_path / "b.yap", one(hit(), hit(path="src/other.py")), until=LATER)
     split = base.split(one(hit()))
     assert not split.new
     assert len(split.stale) == 1
@@ -187,7 +188,7 @@ def test_a_fixed_bypass_becomes_stale_and_is_not_an_error(tmp_path):
 
 def test_size_counts_exemptions_not_records(tmp_path):
     text = 'p = root / "box.yaml"'
-    base = record(tmp_path / "b.json", one(*[hit(line=n, text=text) for n in (1, 2)]), until=LATER)
+    base = record(tmp_path / "b.yap", one(*[hit(line=n, text=text) for n in (1, 2)]), until=LATER)
     assert (len(base.accepted), base.size) == (1, 2)
 
 
@@ -195,7 +196,7 @@ def test_size_counts_exemptions_not_records(tmp_path):
 
 
 def test_a_baseline_survives_a_round_trip(tmp_path):
-    path = tmp_path / "b.json"
+    path = tmp_path / "b.yap"
     record(path, one(hit(), hit(line=11, text='q = "box.yaml"')), until=LATER).save()
     loaded = Baseline.load(path)
     assert loaded.size == 2
@@ -205,9 +206,9 @@ def test_a_baseline_survives_a_round_trip(tmp_path):
 def test_the_file_says_what_it_exempts(tmp_path):
     """Readable records, not digests: a reviewer who cannot see what is being
     exempted cannot catch a baseline absorbing real findings."""
-    path = tmp_path / "b.json"
+    path = tmp_path / "b.yap"
     record(path, one(hit()), until=LATER).save()
-    written = json.loads(path.read_text())["findings"][0]
+    written = yapyon.loads_record(path.read_text())["scopes"][0]["findings"][0]
     assert written["entry"] == "BOX_META_FILE"
     assert written["path"] == "src/app.py"
     assert "box.yaml" in written["text"]
@@ -226,7 +227,7 @@ def test_a_missing_baseline_is_empty_but_an_unreadable_one_raises(tmp_path):
 
 
 def test_an_unknown_format_version_raises(tmp_path):
-    path = tmp_path / "b.json"
+    path = tmp_path / "b.yap"
     path.write_text(json.dumps({"version": 99, "findings": []}))
     with pytest.raises(BaselineError):
         Baseline.load(path)
@@ -235,7 +236,7 @@ def test_an_unknown_format_version_raises(tmp_path):
 def test_a_malformed_record_raises_rather_than_being_skipped(tmp_path):
     """Skipping it would silently narrow the exemption list, which fails in the
     safe direction -- but it also hides that the file is damaged."""
-    path = tmp_path / "b.json"
+    path = tmp_path / "b.yap"
     path.write_text(json.dumps({"version": 1, "findings": [{"entry": "X"}]}))
     with pytest.raises(BaselineError):
         Baseline.load(path)
@@ -304,7 +305,7 @@ def test_status_is_the_default_and_writes_nothing(project, capsys):
     """Recording is how the gate goes quiet, so it is never what happens when
     somebody types the noun to see what it means."""
     assert main(["baseline", "-c", cfg(project)]) == 0
-    assert not (project / ".kinemata-baseline.json").exists()
+    assert not (project / ".config/kinemata/baseline.yap").exists()
     assert "would accept 1 finding(s)" in capsys.readouterr().out
 
 
@@ -315,7 +316,7 @@ def test_pruning_drops_records_whose_finding_is_gone(project, capsys):
 
     assert main(["baseline", "-c", cfg(project), "--prune"]) == 0
     assert "Dropped 1 record(s)" in capsys.readouterr().out
-    assert Baseline.load(project / ".kinemata-baseline.json").size == 0
+    assert Baseline.load(project / ".config/kinemata/baseline.yap").size == 0
 
 
 def test_recording_says_how_much_it_newly_accepted(project, capsys):
@@ -346,7 +347,7 @@ def test_record_and_prune_together_are_refused(project, capsys):
 
 
 def test_an_unreadable_baseline_stops_the_gate(project, capsys):
-    (project / ".kinemata-baseline.json").write_text("{not json")
+    write(project, ".config/kinemata/baseline.yap", "{not a record")
     assert main(["check", "-c", cfg(project)]) == 2
     assert "error" in capsys.readouterr().err
 
@@ -375,7 +376,7 @@ def test_a_path_narrowed_scan_may_not_rewrite_the_baseline(project, capsys):
                  "2099-01-01", "-r", "constants", "src/consts.py"]) == 2
     assert "refusing to rewrite" in capsys.readouterr().err
 
-    assert Baseline.load(project / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(project / ".config/kinemata/baseline.yap").size == 1
 
 
 def test_a_narrowed_check_does_not_call_the_rest_of_the_baseline_stale(project, capsys):
@@ -515,7 +516,7 @@ def test_recording_without_a_date_is_refused(project, capsys):
     shape: *not now*, which is only honest with a *when*."""
     assert main(["baseline", "-c", cfg(project), "--record"]) == 2
     assert "--until" in capsys.readouterr().err
-    assert not (project / ".kinemata-baseline.json").exists()
+    assert not (project / ".config/kinemata/baseline.yap").exists()
 
 
 def test_check_fails_once_the_baseline_lapses(project, capsys):
@@ -526,10 +527,10 @@ def test_check_fails_once_the_baseline_lapses(project, capsys):
     capsys.readouterr()
     assert main(["check", "-c", cfg(project)]) == 0
 
-    path = project / ".kinemata-baseline.json"
-    document = json.loads(path.read_text())
-    document["until"] = "2020-01-01"
-    path.write_text(json.dumps(document))
+    path = project / ".config/kinemata/baseline.yap"
+    document = yapyon.loads_record(path.read_text())
+    document["scopes"][0]["until"] = "2020-01-01"
+    path.write_text(yapyon.dumps(document))
 
     assert main(["check", "-c", cfg(project)]) == 1
     assert "lapsed on 2020-01-01" in capsys.readouterr().err
@@ -539,10 +540,10 @@ def test_a_baseline_with_no_date_is_refused_rather_than_honored(project, capsys)
     """The format this replaced. Loading it silently would exempt findings on a
     decision with no end, which is what the date exists to stop."""
     main(["baseline", "-c", cfg(project), "--record", "--until", "2099-01-01"])
-    path = project / ".kinemata-baseline.json"
-    document = json.loads(path.read_text())
-    del document["until"]
-    path.write_text(json.dumps(document))
+    path = project / ".config/kinemata/baseline.yap"
+    document = yapyon.loads_record(path.read_text())
+    del document["scopes"][0]["until"]
+    path.write_text(yapyon.dumps(document))
 
     assert main(["check", "-c", cfg(project)]) == 2
     assert "names no date it lapses" in capsys.readouterr().err
@@ -573,7 +574,7 @@ def test_pruning_keeps_the_date_it_was_accepted_under(project, capsys):
     main(["baseline", "-c", cfg(project), "--record", "--until", "2099-01-01",
           "--by", "Jei"])
     main(["baseline", "-c", cfg(project), "--prune"])
-    kept = Baseline.load(project / ".kinemata-baseline.json")
+    kept = Baseline.load(project / ".config/kinemata/baseline.yap")
     assert kept.until.isoformat() == "2099-01-01"
     assert kept.by == "Jei"
 
@@ -585,10 +586,10 @@ def test_record_can_replace_a_baseline_it_cannot_read(project, capsys):
     to follow. Anything other than `--record` still refuses -- a baseline nobody
     can read must not be treated as empty while it is still exempting."""
     main(["baseline", "-c", cfg(project), "--record", "--until", "2099-01-01"])
-    path = project / ".kinemata-baseline.json"
-    document = json.loads(path.read_text())
-    del document["until"]
-    path.write_text(json.dumps(document))
+    path = project / ".config/kinemata/baseline.yap"
+    document = yapyon.loads_record(path.read_text())
+    del document["scopes"][0]["until"]
+    path.write_text(yapyon.dumps(document))
     capsys.readouterr()
 
     assert main(["check", "-c", cfg(project)]) == 2
@@ -633,7 +634,20 @@ def mixed(tmp_path):
 
 
 def written(project):
-    return json.loads((project / ".kinemata-baseline.json").read_text())
+    """A flat assertion view; wire-format tests below exercise the envelopes."""
+    scopes = yapyon.loads_record(
+        (project / ".config/kinemata/baseline.yap").read_text()
+    )["scopes"]
+    result = {"findings": [row for scope in scopes for row in scope["findings"]]}
+    for category in ("coverage", "populations"):
+        combined = {key: value for scope in scopes
+                    for key, value in scope.get(category, {}).items()}
+        if combined:
+            result[category] = combined
+    for field in ("until", "by", "note"):
+        values = {scope.get(field, "") for scope in scopes}
+        result[field] = values.pop() if len(values) == 1 else None
+    return result
 
 
 def baseline(project, *argv):
@@ -704,47 +718,55 @@ def test_a_narrowed_record_rewrites_its_own_lock(mixed, capsys):
     ("--by", "Somebody Else"),
     ("--note", "another reason"),
 ])
-def test_a_narrowed_record_may_not_change_the_files_date(mixed, capsys, flags):
-    """The date, signature and note are the whole file's. Changing them from a
-    write that did not scan the rest would renew exemptions nobody looked at."""
+def test_a_narrowed_record_changes_only_its_own_metadata(mixed, capsys, flags):
+    """Per-scope dates replace the temporary file-level restriction, not the
+    guarantee that an unscanned scope cannot be renewed."""
     assert baseline(mixed, "--record", "--until", "2099-01-01",
                     "--by", "Jei", "--note", "adoption") == 0
-    path = mixed / ".kinemata-baseline.json"
-    bytes_before = path.read_bytes()
+    path = mixed / ".config/kinemata/baseline.yap"
+    before = Baseline.load(path)
     capsys.readouterr()
 
-    assert baseline(mixed, "-r", "claims", "--record", *flags) == 2
-    err = capsys.readouterr().err
-    assert f"refusing to change {flags[0]}" in err
-    assert "full `kinemata baseline --record`" in err
-    assert path.read_bytes() == bytes_before
+    assert baseline(mixed, "-r", "claims", "--record", *flags) == 0
+    after = Baseline.load(path)
+    [claims] = [scope for scope in after.scopes if "claims" in scope.scans]
+    [outside] = [scope for scope in after.scopes if "claims" not in scope.scans]
+    expected = flags[1] if flags[0] != "--until" else date.fromisoformat(flags[1])
+    assert getattr(claims, flags[0][2:]) == expected
+    assert (outside.until, outside.by, outside.note) == (
+        before.until, before.by, before.note
+    )
+    assert outside.coverage == before.coverage
+    assert outside.populations == before.populations
+    assert outside.accepted == tuple(row for row in before.accepted if row.registry != "claims")
 
-    # Restating the file's own values is not a change.
-    assert baseline(mixed, "-r", "claims", "--record", "--until", "2099-01-01",
-                    "--by", "Jei", "--note", "adoption") == 0
 
-
-def test_a_narrowed_record_refuses_a_lapsed_file(mixed, capsys):
-    """Carrying the date means carrying a lapsed one, and writing a fresh file
-    that is already lapsed would be a write that only looks like progress."""
+def test_a_narrowed_record_requires_an_explicit_decision_for_its_lapsed_scope(mixed, capsys):
+    """Omitting --until inherits the selected date; an explicit renewal may
+    change that scope alone, even while its neighbor stays expired."""
     assert baseline(mixed, "--record", "--until", "2000-01-01") == 0
-    path = mixed / ".kinemata-baseline.json"
+    path = mixed / ".config/kinemata/baseline.yap"
     bytes_before = path.read_bytes()
     capsys.readouterr()
 
     assert baseline(mixed, "-r", "claims", "--record") == 2
     assert "lapsed on 2000-01-01" in capsys.readouterr().err
     assert path.read_bytes() == bytes_before
+    assert baseline(mixed, "-r", "claims", "--record", "--until", "2099-01-01") == 0
+    after = Baseline.load(path)
+    assert after.expired() == (date(2000, 1, 1),)
+    assert after.expired(records=("claims",)) == ()
+    assert main(["claims", "-c", cfg(mixed)]) == 0
+    assert main(["check", "-c", cfg(mixed)]) == 1
 
 
 def test_a_narrowed_record_refuses_a_file_it_cannot_read(mixed, capsys):
     """A full record writes a fresh file over an unreadable one; a narrowed
     one would have to carry the rest of it, and cannot."""
-    path = mixed / ".kinemata-baseline.json"
-    path.write_text("{not json")
+    path = write(mixed, ".config/kinemata/baseline.yap", "{not a record")
     assert baseline(mixed, "-r", "claims", "--record", "--until", "2099-01-01") == 2
     assert "cannot carry what it cannot read" in capsys.readouterr().err
-    assert path.read_text() == "{not json"
+    assert path.read_text() == "{not a record"
 
 
 def test_a_narrowed_prune_drops_only_its_own_stale_records(mixed, capsys):
@@ -763,4 +785,4 @@ def test_a_narrowed_write_to_a_name_nothing_scans_is_refused(mixed, capsys):
     successful write that changed nothing."""
     assert baseline(mixed, "-r", "constnats", "--record", "--until", "2099-01-01") == 2
     assert "names nothing this run scans" in capsys.readouterr().err
-    assert not (mixed / ".kinemata-baseline.json").exists()
+    assert not (mixed / ".config/kinemata/baseline.yap").exists()

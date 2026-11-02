@@ -13,6 +13,11 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 **New**
 
+- **Baseline decisions have independently renewable scope dates.** A narrowed recording can
+  change only its selected `until`, signature, note, records and locks, including deliberately
+  renewing an expired selected scope. Unscanned decisions retain their original metadata and
+  expiry; pruning never renews. `check` remains the global expiry backstop and `claims` retains
+  its own-debt expiry policy.
 - **General configuration can live directly in `.config/kinemata/general.yap` [0TS68QR-Pa].**
   It is read as a literal Yapyon record, without evaluating templates or format-level calls. Discovery searches
   upward, preferring that path over a legacy TOML file at the same project level. A nearer
@@ -36,16 +41,31 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 What an existing config sees on upgrading:
 
+- **New baselines are literal Yapyon at `.config/kinemata/baseline.yap` [0TS69ZV-Pa], format v2.**
+  Legacy JSON remains readable without migration or date changes, but writers refuse it with an explicit
+  verified conversion path. Conversion retains finding identities/counts, coverage and population
+  fingerprints, signatures and notes; it does not re-record. Read-only commands never migrate.
+  Coexisting canonical/legacy owners refuse instead of selecting one, and explicit relocated
+  paths remain meaningful without writing Yapyon under a JSON suffix. Both resolved locations
+  stay out of source scans. See **Baseline migration** in `docs/introduction.md` [0TS69ZV-Pa0004].
 - **TOML-only configurations remain supported with the same path base.** A canonical Yapyon config
   also resolves project-relative paths from the project directory above `.config/` [0TS5DHJ-Pa], preserving
   existing baseline, ratchet and attestation locations. An explicitly selected custom Yapyon file
   outside that layout is standalone and uses its containing directory as its base.
-- **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration, attestations and Yapyon
-  spelling/bibliography/resource sources use the record loader. The `yaml-mapping` and `toml-value`
-  adapters, the JSON baseline and JSONL run artifacts keep their existing formats.
+- **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration, attestations, new baselines
+  and Yapyon spelling/bibliography/resource sources use the record loader. Adopter-facing
+  YAML/TOML adapters and JSONL run artifacts keep their existing formats; baseline persistence
+  changes as described above.
 
 **Fixed**
 
+- **Baseline ownership refusals remain configuration errors, including in pytest sessions.**
+  Duplicate canonical/legacy owners identify the configuration supplying the project section
+  instead of escaping the interposition plugin as a pytest internal error. Baseline contents
+  are still parsed lazily by the commands that read them.
+- **A damaged v2 baseline scope cannot omit its findings list and become empty debt.** Reads,
+  prune and scoped record refuse it; an explicit empty list remains valid, legacy optional
+  fields stay optional, and complete canonical recording can still reconstruct unreadable data.
 - **Boundary ratchets consume their recorded counts.** The artifact stored a count per
   fingerprint, but the gate accepted every matching occurrence and `--prune` could increase
   that count. A rule with N accepted occurrences now fails on N+1, and pruning can only

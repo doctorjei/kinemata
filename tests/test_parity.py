@@ -1131,7 +1131,7 @@ def test_the_baseline_writer_runs_the_parity_scan(tmp_path, capsys):
 
     from kinemata.baseline import Baseline
 
-    accepted = Baseline.load(tmp_path / ".kinemata-baseline.json")
+    accepted = Baseline.load(tmp_path / ".config/kinemata/baseline.yap")
     assert any(
         item.registry.startswith("parity:") and item.entry_id == "app.legacy"
         for item in accepted.accepted
@@ -1159,7 +1159,7 @@ def test_a_blocked_oracle_refuses_to_rewrite_the_baseline(tmp_path, capsys):
 
     assert main(["baseline", "-c", cfg(tmp_path), "--prune"]) == 2
     assert "BLOCKED" in capsys.readouterr().err
-    assert Baseline.load(tmp_path / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(tmp_path / ".config/kinemata/baseline.yap").size == 1
 
 
 def test_a_blocked_oracle_refuses_to_record_too(tmp_path, capsys):
@@ -1191,7 +1191,7 @@ def test_a_blocked_oracle_stalls_a_write_narrowed_to_its_registry(tmp_path, caps
     for verb in ("--record", "--prune"):
         assert main(["baseline", "-c", cfg(tmp_path), "-r", "keyspace", verb]) == 2
         assert "BLOCKED" in capsys.readouterr().err
-    assert Baseline.load(tmp_path / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(tmp_path / ".config/kinemata/baseline.yap").size == 1
 
 
 def test_a_crashed_oracle_refuses_to_rewrite_the_baseline(tmp_path, capsys):
@@ -1215,12 +1215,12 @@ def test_a_crashed_oracle_refuses_to_rewrite_the_baseline(tmp_path, capsys):
 
     assert main(["baseline", "-c", cfg(tmp_path), "--prune"]) == 2
     assert "BLOCKED" in capsys.readouterr().err
-    assert Baseline.load(tmp_path / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(tmp_path / ".config/kinemata/baseline.yap").size == 1
 
     assert main(
         ["baseline", "-c", cfg(tmp_path), "--record", "--until", "2099-01-01"]
     ) == 2
-    assert Baseline.load(tmp_path / ".kinemata-baseline.json").size == 1
+    assert Baseline.load(tmp_path / ".config/kinemata/baseline.yap").size == 1
 
 
 def test_a_blocked_oracle_still_shows_the_baseline(tmp_path, capsys):
