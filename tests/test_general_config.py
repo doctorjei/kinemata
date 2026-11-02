@@ -178,3 +178,26 @@ def test_this_repositorys_citations_section_is_the_general_record():
     assert settings.provenance is document["citations"]["provenance"]
     assert settings.citation_suffixes == tuple(document["citations"]["suffixes"])
     assert settings.resources_path == root / document["citations"]["resources"]
+
+
+def test_this_repositorys_count_section_is_the_general_record():
+    """The real migration preserves every value oracle and its command."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "count" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert [item["label"] for item in document["count"]] == [
+        "test count", "projection budget", "changelog heading",
+    ]
+
+    settings = load(toml)
+
+    assert [item.label for item in settings.counts] == [
+        item["label"] for item in document["count"]
+    ]
+    assert [item.command for item in settings.counts] == [
+        tuple(item["command"]) for item in document["count"]
+    ]
+    assert settings.counts[-1].occurrence == document["count"][-1]["occurrence"]
