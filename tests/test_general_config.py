@@ -219,3 +219,29 @@ def test_this_repositorys_gate_section_is_the_general_record():
         (item["command"], tuple(item.get("where", ())), item["note"])
         for item in document["gate"]
     ]
+
+
+def test_this_repositorys_boundary_section_is_the_general_record():
+    """Moving a policy must not narrow its subject or change its fingerprint."""
+    from kinemata.boundary import Boundary
+
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "boundary" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    expected = [
+        Boundary(
+            name=item["name"], kind=item["kind"],
+            only=tuple(item["only"]), imports=tuple(item["imports"]),
+        )
+        for item in document["boundary"]
+    ]
+    assert expected
+    settings = load(toml)
+
+    assert list(settings.boundaries) == expected
+    assert [rule.semantic_fingerprint() for rule in settings.boundaries] == [
+        rule.semantic_fingerprint() for rule in expected
+    ]

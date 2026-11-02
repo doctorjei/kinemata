@@ -15,15 +15,6 @@
 # them yields 13 entries, no strong findings and 4 weak signals, so it would be
 # a real check that currently protects nothing. Not declared for that reason
 # alone, and the sentence above is corrected rather than left to be trusted.
-# `boundary.py` must stay independent of the project-wide baseline: its optional
-# evidence artifacts are per-rule sidecars, so importing that global writer
-# would collapse the boundary the command exists to enforce.
-[[boundary]]
-name = "boundary-without-global-baseline"
-kind = "imports"
-only = ["src/kinemata/boundary.py"]
-imports = ["kinemata.baseline"]
-
 # Two findings from `kinemata unused`, reviewed 2026-09-09 and set aside. This
 # is the second kind of promise -- not a file the project will produce, but a
 # question somebody answered and dated so the answer expires rather than

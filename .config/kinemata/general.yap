@@ -344,3 +344,12 @@ gate:
 
   - command: "kinemata boundary"
     note: "AST import layers and resolved call homes"
+
+# `boundary.py` must stay independent of the project-wide baseline: its optional
+# evidence artifacts are per-rule sidecars, so importing that global writer
+# would collapse the boundary the command exists to enforce.
+boundary:
+  - name: "boundary-without-global-baseline"
+    kind: "imports"
+    only: ["src/kinemata/boundary.py"]
+    imports: ["kinemata.baseline"]
