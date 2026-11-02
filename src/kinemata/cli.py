@@ -49,7 +49,7 @@ from . import stamps
 from .adapters.bibliography import EXTERNAL, Bibliography, undeclared_key
 from .attestations import still_written
 from .baseline import Baseline, BaselineError, Split, record
-from .boundary import BoundaryError, load_artifact, save_artifact
+from .boundary import BoundaryError, load_artifact, save_artifact, split_findings
 from .boundary import inventory as boundary_inventory
 from .boundary import survey as boundary_survey
 from .bypass import (
@@ -2538,7 +2538,7 @@ def _boundary_rule(settings: Settings, name: str | None):
     return matches[0]
 
 
-def _print_boundary_result(result, accepted: frozenset[str] = frozenset(),
+def _print_boundary_result(result, accepted: Mapping[str, int] | None = None,
                            recorded: Sequence[str] = ()) -> int:
     """Render one policy and return the failures it independently creates.
 
@@ -2560,7 +2560,7 @@ def _print_boundary_result(result, accepted: frozenset[str] = frozenset(),
     if result.vacuous:
         print("  VACUOUS: its declared source scope contains no Python file", file=sys.stderr)
         failed += 1
-    live = [item for item in result.findings if item.fingerprint not in accepted]
+    live, _ = split_findings(result.findings, accepted or {})
     for item in live:
         print(f"  {item}")
     if accepted:
@@ -2638,7 +2638,7 @@ def cmd_boundary(args: argparse.Namespace) -> int:
             raise BoundaryError(f"{path}: no boundary ratchet exists to prune")
         artifact = load_artifact(path)
         artifact.validate(rule)
-        kept = [item for item in result.findings if item.fingerprint in artifact.findings]
+        _, kept = split_findings(result.findings, artifact.findings)
         fresh = save_artifact(path, result, kept)
         dropped = len(artifact.findings) - len(fresh.findings)
         print(f"Dropped {dropped} record(s) no longer present from {path}.")
@@ -2650,7 +2650,7 @@ def cmd_boundary(args: argparse.Namespace) -> int:
         failures += 1
     for rule in settings.boundaries:
         result = boundary_survey(settings.root, rule, settings.exclude)
-        accepted: frozenset[str] = frozenset()
+        accepted: Mapping[str, int] = {}
         recorded: tuple[str, ...] = ()
         if rule.ratchet is not None:
             path = rule.artifact_path(settings.root)

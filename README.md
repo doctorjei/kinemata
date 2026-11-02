@@ -310,7 +310,9 @@ state.
 edit above a finding shifts its line, so keying on one makes an unrelated change look like
 new debt — reported by an adopter adding a single comment line, which invalidated 73 of 110
 accepted findings on their boundary. A repeated import in one scope is recorded as a count,
-so the next one is an increase rather than an indistinguishable duplicate.
+so the next one is an increase rather than an indistinguishable duplicate. The gate
+consumes that count, and `--prune` can only reduce it; pruning cannot accept a new
+occurrence.
 
 ```toml
 [boundary.ratchet]
@@ -629,7 +631,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1763 tests**, and
+The companion guard is a number with an oracle. This suite is **1767 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

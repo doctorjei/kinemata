@@ -46,6 +46,10 @@ What an existing config sees on upgrading:
 
 **Fixed**
 
+- **Boundary ratchets consume their recorded counts.** The artifact stored a count per
+  fingerprint, but the gate accepted every matching occurrence and `--prune` could increase
+  that count. A rule with N accepted occurrences now fails on N+1, and pruning can only
+  retain or reduce its acceptance. Existing fingerprints and artifact formats are unchanged.
 - **Configuration validation errors identify the file supplying the section.** A section moved to
   Yapyon is no longer diagnosed as though it still lived in the legacy TOML file. Parse, read and
   decode failures are configuration errors rather than uncaught tracebacks.

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import textwrap
 
+import pytest
+
 from kinemata.boundary import inventory, survey
 from kinemata.cli import main
 from kinemata.config import load
@@ -236,6 +238,40 @@ def test_a_second_occurrence_in_one_scope_is_an_increase_not_a_duplicate(tmp_pat
     )["findings"]
     assert len(recorded) == 1
     assert list(recorded.values()) == [2]      # one key, counted twice
+
+
+@pytest.mark.parametrize("accepted", [1, 2])
+def test_gate_consumes_the_recorded_multiplicity(tmp_path, capsys, accepted):
+    """Storing a count is not enough: N accepted must not accept N+1."""
+    source = "import private_layer\n"
+    write(tmp_path, "pkg/m.py", source * accepted)
+    cfg = config(tmp_path, RULE.format(extra="", until="2099-01-01"))
+    _recorded(tmp_path, cfg, capsys)
+    assert main(["boundary", "-c", str(cfg)]) == 0
+    capsys.readouterr()
+
+    write(tmp_path, "pkg/m.py", source * (accepted + 1))
+    assert main(["boundary", "-c", str(cfg)]) == 1
+    out = capsys.readouterr()
+    assert f"ratchet: {accepted} finding(s) accepted here" in out.out
+    assert "FAIL: 1 boundary policy issue(s)" in out.err
+
+
+@pytest.mark.parametrize("remaining", [1, 3])
+def test_prune_consumes_counts_and_never_accepts_an_increase(tmp_path, capsys, remaining):
+    """Prune may lower two to one, but cannot bless a third identical site."""
+    source = "import private_layer\n"
+    write(tmp_path, "pkg/m.py", source * 2)
+    cfg = config(tmp_path, RULE.format(extra="", until="2099-01-01"))
+    sidecar = _recorded(tmp_path, cfg, capsys)
+    before = json.loads(sidecar.read_text())
+
+    write(tmp_path, "pkg/m.py", source * remaining)
+    assert main(["boundary", "-c", str(cfg), "--rule", "private-layer", "--prune"]) == 0
+    after = json.loads(sidecar.read_text())
+    assert list(after["findings"].values()) == [min(2, remaining)]
+    assert after["until"] == before["until"]
+    assert main(["boundary", "-c", str(cfg)]) == (1 if remaining > 2 else 0)
 
 
 def test_the_same_import_in_two_functions_is_two_sites(tmp_path):

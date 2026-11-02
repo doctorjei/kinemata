@@ -614,6 +614,28 @@ def _tally(findings: Iterable[Finding]) -> dict[str, int]:
     return counts
 
 
+def split_findings(
+    findings: Iterable[Finding], accepted: Mapping[str, int]
+) -> tuple[tuple[Finding, ...], tuple[Finding, ...]]:
+    """Consume the recorded counts, shared by the gate and the prune writer.
+
+    The artifact stored multiplicities while both readers used membership: one
+    accepted import exempted every future repetition, and pruning could increase
+    its count. N accepted must cover N, never N+1.
+    """
+    remaining = dict(accepted)
+    live: list[Finding] = []
+    kept: list[Finding] = []
+    for item in findings:
+        key = item.fingerprint
+        if remaining.get(key, 0) > 0:
+            remaining[key] -= 1
+            kept.append(item)
+        else:
+            live.append(item)
+    return tuple(live), tuple(kept)
+
+
 def load_artifact(path: Path) -> Artifact:
     """Read one evidence file strictly; a damaged ratchet is never empty."""
     try:
