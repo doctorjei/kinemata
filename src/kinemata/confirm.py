@@ -57,6 +57,7 @@ which is admissible in a list the tool maintains.
 from __future__ import annotations
 
 import re
+import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -846,9 +847,20 @@ def redate(listing: Listing) -> int:
             )
             break
         else:
+            if dating.old:
+                raise ConfirmError(
+                    f"{source}: {dating.path} no longer reads the way it did when this run "
+                    "examined it: its old date is missing or not safely editable. "
+                    "Nothing was written; run the check again."
+                )
             lines.insert(*_inserted(lines, span, dating))
 
-    updated = "".join(lines).encode("utf-8")
+    updated_text = "".join(lines)
+    try:
+        tomllib.loads(updated_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfirmError(f"{source}: edited TOML resource list does not parse: {exc}") from exc
+    updated = updated_text.encode("utf-8")
     if updated == original:
         return 0
     source.write_bytes(updated)

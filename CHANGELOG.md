@@ -51,6 +51,9 @@ What an existing config sees on upgrading:
   non-mapping word list, a non-list bibliography or unreadable UTF-8 no longer leaks a traceback.
 - **Yapyon paths are recognized by the default claims and provenance readers.** Renaming a source
   from TOML no longer hides a broken reference or drops its citation-provenance requirement.
+- **Resource confirmation refuses an old TOML date removed after planning.** A removed date is no
+  longer mistaken for a resource that never had one. Prospective TOML is parsed before writing,
+  so an unsafe edit leaves the source unchanged instead of recording a fresh confirmation.
 
 ## 0.9.0
 
