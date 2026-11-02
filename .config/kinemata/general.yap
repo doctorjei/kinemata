@@ -1,6 +1,6 @@
-# This file declares configuration that is ordinary data, in Yapyon's literal
-# record tier. `kinemata.toml` stays the discovery anchor while the migration is
-# in progress, so project-relative paths below remain anchored at its directory.
+# Configuration is ordinary data in Yapyon's literal record tier. This canonical
+# path is discovered directly; project-relative paths are anchored at the project
+# directory above .config/, not at the directory containing this file.
 #
 # `exclude` names two different things, and the second one is not a build tree.
 # `tests/`, `corpus/` and `.venv/` are trees this project builds or vendors.

@@ -67,7 +67,7 @@ def usable_boundary(declared: object) -> str:
 
     Written for the config surface. A registry's boundary used to be whatever
     its adapter class said, so the two rules above were unreachable from
-    ``kinemata.toml`` and a project whose identifiers were neither dotted keys
+    configuration and a project whose identifiers were neither dotted keys
     nor bare Python names had no way to say so. Reported by an adopting project
     on 2026-09-09 alongside ``match_mode``, unreachable the same way.
 
@@ -267,7 +267,7 @@ class BaseRegistry(ABC):
     #: about the question is likelier to hold dotted identifiers, where the dot
     #: belongs to the name.
     #:
-    #: Settable per registry from ``kinemata.toml`` -- by name from
+    #: Settable per registry from configuration -- by name from
     #: :data:`NAMED_BOUNDARIES` or as a class of the project's own, checked by
     #: :func:`usable_boundary`. An adapter's answer is a default, not a verdict:
     #: only the project knows whether its identifiers contain their separators.
@@ -286,7 +286,7 @@ class BaseRegistry(ABC):
     #: The modes are the rows of :data:`kinemata.bypass.MODE_FILTERS`, which is
     #: what a declared one is checked against; the three above are the ones a
     #: registry class here chooses between. Settable per registry from
-    #: ``kinemata.toml`` for the same reason :attr:`boundary` is -- a project
+    #: configuration for the same reason :attr:`boundary` is -- a project
     #: whose adapter fits but whose file set does not was left with no way to
     #: say so.
     match_mode: str = "strings"

@@ -107,5 +107,9 @@ def test_this_repository_declares_claims_and_is_unaffected():
     """The refusal is worthless if it refuses the tree that ships it."""
     from pathlib import Path
 
+    from kinemata.config import find_config
+
     root = Path(__file__).resolve().parent.parent
-    assert load(root / "kinemata.toml").claims_declared
+    path = find_config(root)
+    assert path is not None
+    assert load(path).claims_declared

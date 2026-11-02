@@ -11,7 +11,37 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 ## Unreleased
 
-Nothing yet.
+**New**
+
+- **General configuration can live directly in `.config/kinemata/general.yap`.** It is read as a
+  literal Yapyon record, without evaluating templates or format-level calls. Discovery searches
+  upward, preferring that path over a legacy TOML file at the same project level. A nearer
+  project's configuration still wins over a parent's, and `-c/--config` still selects an explicit
+  file. `kinemata init` writes the Yapyon starter; no empty TOML anchor is required.
+- **A staged migration can keep complementary TOML and Yapyon sections.** Loading either canonical
+  entry point reads both files at that project level. A top-level section declared in both is
+  refused with both locations rather than silently overridden. See
+  `docs/introduction.md` [0TS5DHJ-Pa0004] § Configuration and migration.
+
+**Changed**
+
+What an existing config sees on upgrading:
+
+- **TOML-only configurations remain supported with the same path base.** A canonical Yapyon config
+  also resolves project-relative paths from the project directory above `.config/` [0TS5DHJ-Pa], preserving
+  existing baseline, ratchet and attestation locations. An explicitly selected custom Yapyon file
+  outside that layout is standalone and uses its containing directory as its base.
+- **The Yapyon dependency is now `>=0.6,<0.7`.** General configuration and attestations use the
+  record loader. Adopter-facing YAML/TOML adapters, the JSON baseline and JSONL run artifacts keep
+  their existing formats.
+
+**Fixed**
+
+- **Configuration validation errors identify the file supplying the section.** A section moved to
+  Yapyon is no longer diagnosed as though it still lived in the legacy TOML file. Parse, read and
+  decode failures are configuration errors rather than uncaught tracebacks.
+- **The source distribution includes the general Yapyon configuration.** Shipping only the old
+  anchor would have omitted the migrated policies.
 
 ## 0.9.0
 

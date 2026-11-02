@@ -217,7 +217,7 @@ own code — if anything the reverse, since a registry a project wrote is the on
 ever run. An imported registry that recognizes nothing is refused like any other empty one, and
 one declared `closed` must still be able to recognize its own identifiers.
 
-**This makes `kinemata.toml` name code that gets executed, and that line was already crossed.**
+**This makes the configuration name code that gets executed, and that line was already crossed.**
 The `[[count]]` oracles name shell commands that `claims.py` runs through `subprocess` — which is
 how this repository settles the test count its own documentation states. The config has not been
 inert data since count oracles were built.

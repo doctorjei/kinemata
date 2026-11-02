@@ -1,15 +1,14 @@
 """Declaring registries without writing Python.
 
-A mechanism nobody can turn on is not a mechanism. This reads a ``kinemata.toml``
-so adopting the tool is a config file, not a subclass.
+A mechanism nobody can turn on is not a mechanism. A literal Yapyon record
+makes adopting the tool a config file, not a subclass.
 
-TOML because ``tomllib`` is stdlib, chosen while the core took no dependency.
-Its one dependency now is ``yapyon``, the format kinemata's own files are moving
-to. ``general.yap`` may supply configuration sections alongside the required
-TOML anchor; :mod:`kinemata.attestations` already uses it for attestations. A
-registry whose source is YAML pulls PyYAML in only when that source is declared.
+TOML was chosen while ``tomllib`` let the core take no dependency; those configs
+remain supported, including complementary sections during migration. The
+canonical ``general.yap`` now loads without a TOML anchor. A registry whose
+source is YAML still pulls PyYAML in only when that source is declared.
 
-Example::
+Legacy TOML example (the declaration keys are the same in either format)::
 
     [project]
     root = "."
@@ -130,10 +129,10 @@ from .sites import split as split_site
 from .targets import TARGET_FORM as FUNNEL_FORM
 from .targets import TargetError
 
-CONFIG_NAMES = ("kinemata.toml", ".kinemata.toml")
-
-#: Optional general configuration beside the required TOML discovery anchor.
+#: The canonical record lives below the project directory, not beside its source.
 GENERAL_CONFIG_PATH = Path(".config") / "kinemata" / "general.yap"
+LEGACY_CONFIG_NAMES = ("kinemata.toml", ".kinemata.toml")
+CONFIG_NAMES = (GENERAL_CONFIG_PATH.as_posix(), *LEGACY_CONFIG_NAMES)
 
 
 class ConfigError(Exception):
@@ -354,6 +353,19 @@ class Settings:
     #: writer that recomputed the path from the config would be a second answer
     #: to where the file is.
     resources_path: Path | None = None
+
+
+def config_directory(path: str | Path) -> Path:
+    """The project anchor, independent of the canonical record's storage directory.
+
+    Moving a config below ``.config/`` must not move the tree it checks or the
+    sidecars it reads. An explicit noncanonical file keeps the containing-folder
+    rule that explicit TOML configurations have always used.
+    """
+    path = Path(path)
+    if path.parts[-len(GENERAL_CONFIG_PATH.parts):] == GENERAL_CONFIG_PATH.parts:
+        return path.parents[len(GENERAL_CONFIG_PATH.parts) - 1]
+    return path.parent
 
 
 def find_config(start: str | Path = ".") -> Path | None:
@@ -818,13 +830,17 @@ def _reject_unknown(
     added since had quietly decided that an unknown key means nothing at all.
     Which is the duplication this package exists to report.
     """
+    if not isinstance(spec, dict):
+        raise ConfigError(f"{where} is a table, not {type(spec).__name__}")
+    if any(not isinstance(key, str) for key in spec):
+        raise ConfigError(f"{where}: keys must be strings")
     unknown = set(spec) - known
     if not unknown:
         return
     raise ConfigError(
         f"{where} declares {', '.join(sorted(unknown))}, which means nothing "
         f"here (known: {', '.join(sorted(known))})."
-        + (ABSORBED if absorbs else "")
+        + (ABSORBED if absorbs and not re.search(r"\.yap:", where) else "")
     )
 
 
@@ -859,8 +875,8 @@ def _flag(
     value = spec[key]
     if not isinstance(value, bool):
         raise ConfigError(
-            f"{where}: {key} is on or off and {value!r} is neither. TOML spells "
-            f"a boolean as true or false without quotes, and a quoted one is a "
+            f"{where}: {key} is on or off and {value!r} is neither. TOML uses "
+            f"true/false and Yapyon uses True/False without quotes; a quoted one is a "
             f"string -- which is read as ON however it is spelled." + because
         )
     return value
@@ -913,7 +929,7 @@ BOUNDARY_KEYS = frozenset({
 })
 RATCHET_KEYS = frozenset({"until"})
 
-#: Every table a ``kinemata.toml`` may declare. ⚑ **The root was the last table
+#: Every section a configuration may declare. ⚑ **The root was the last table
 #: that absorbed silently, and the worst one to.** A top-level ``[[gates]]`` --
 #: the plural typo -- loaded without complaint and declared no gates at all, so
 #: the inventory that says *these checks must still run* was never declared
@@ -1234,49 +1250,88 @@ def _boundary(spec: dict[str, Any], path: Path) -> str:
         ) from exc
 
 
-def _load_general(path: Path) -> dict[str, Any]:
-    """The optional literal record that supplements the TOML configuration."""
-    if not path.is_file():
-        return {}
+def _read_config(path: Path) -> dict[str, Any]:
+    """One required document; record loading never evaluates Yapyon expressions."""
     try:
-        document = yapyon.loads_record(path.read_text(encoding="utf-8"), source=str(path))
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".yap":
+            document = yapyon.loads_record(text, source=str(path))
+        else:
+            document = tomllib.loads(text)
     except yapyon.AkanError as why:
         raise ConfigError(f"cannot read {path}: not a yapyon record: {why}") from why
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as why:
+        raise ConfigError(f"cannot read {path}: {why}") from why
     if not isinstance(document, dict):
-        raise ConfigError(f"cannot read {path}: not a yapyon record")
+        raise ConfigError(f"cannot read {path}: not a yapyon record mapping")
+    if any(not isinstance(key, str) for key in document):
+        raise ConfigError(f"{path}: document root keys must be strings")
+    _reject_unknown(document, ROOT_KEYS, f"{path}: document root")
+    for section, value in document.items():
+        mapping = section in {"project", "claims", "citations", "context", "command"}
+        if mapping and not isinstance(value, dict):
+            raise ConfigError(f"{path}: {section} is a table, not {type(value).__name__}")
+        if not mapping and (
+            not isinstance(value, list) or any(not isinstance(item, dict) for item in value)
+        ):
+            raise ConfigError(f"{path}: {section} is a list of tables")
     return dict(document)
 
 
-def load(path: str | Path) -> Settings:
-    """Read a TOML anchor and its optional general record into registries."""
-    path = Path(path)
+def _config_paths(path: Path) -> tuple[Path, ...]:
+    """Explicit files stay explicit; canonical records share the legacy transition."""
+    base = config_directory(path)
+    general = base / GENERAL_CONFIG_PATH
+    if path.suffix == ".yap":
+        if path != general:
+            return (path,)
+        legacy = next((base / name for name in LEGACY_CONFIG_NAMES
+                       if (base / name).is_file()), None)
+        return (path, legacy) if legacy is not None else (path,)
+    return (path, general) if general.exists() else (path,)
+
+
+def _from_source(path: Path, function, *args, **kwargs):
+    """Give a builder's otherwise context-free refusal its declaration's source."""
     try:
-        raw = tomllib.loads(path.read_text())
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(f"cannot read {path}: {exc}") from exc
+        return function(*args, **kwargs)
+    except ConfigError as why:
+        if str(path) in str(why):
+            raise
+        raise ConfigError(f"{path}: {why}") from why
 
-    general_path = path.parent / GENERAL_CONFIG_PATH
-    general = _load_general(general_path)
-    duplicate_sections = sorted(set(raw) & set(general))
-    if duplicate_sections:
-        sections = ", ".join(repr(section) for section in duplicate_sections)
-        raise ConfigError(
-            f"{path} and {general_path} both declare {sections}; top-level "
-            "configuration sections must be in only one file."
-        )
-    raw.update(general)
 
-    # Before anything is read out of it, because every question below is asked
-    # of a table this pass may find nothing declares. A misspelled array of
-    # tables does not fail a check -- it removes one, and `declared_checks`
-    # notices only when the config has nothing left at all.
-    _reject_unknown(raw, ROOT_KEYS, f"{path}: document root")
+def load(path: str | Path) -> Settings:
+    """Read a literal Yapyon record, a legacy TOML config, or their disjoint sections."""
+    path = Path(path)
+    base = config_directory(path)
+    config_paths = _config_paths(path)
+    requested_path = path
+    raw: dict[str, Any] = {}
+    sources: dict[str, Path] = {}
+    for config_path in config_paths:
+        document = _read_config(config_path)
+        duplicate_sections = sorted(set(raw) & set(document))
+        if duplicate_sections:
+            sections = ", ".join(repr(section) for section in duplicate_sections)
+            previous = sources[duplicate_sections[0]]
+            raise ConfigError(
+                f"{previous} and {config_path} both declare {sections}; top-level "
+                "configuration sections must be in only one file."
+            )
+        raw.update(document)
+        sources.update({section: config_path for section in document})
 
+    def source(section: str) -> Path:
+        return sources.get(section, requested_path)
+
+    project_path = source("project")
+    claims_path = source("claims")
+    citations_path = source("citations")
+    registry_path = source("registry")
     project = raw.get("project", {})
-    _reject_unknown(project, PROJECT_KEYS, f"{path}: [project]")
-    # A Yapyon section changes declarations, not discovery: project-relative
-    # paths stay anchored at the required TOML file that `find_config()` found.
-    root = (path.parent / project.get("root", ".")).resolve()
+    _reject_unknown(project, PROJECT_KEYS, f"{project_path}: [project]")
+    root = (base / project.get("root", ".")).resolve()
 
     declarations = raw.get("registry", [])
     # **A config that asks for no check at all is the error** -- not one that
@@ -1325,6 +1380,7 @@ def load(path: str | Path) -> Settings:
 
     registries: list[Registry] = []
     unfitted: list[str] = []
+    path = registry_path
     for spec in declarations:
         # The baseline tags every record with the check that produced it, and
         # two of those names belong to checks that are not registries -- the
@@ -1348,7 +1404,7 @@ def load(path: str | Path) -> Settings:
         builder = BUILDERS.get(kind)
         if builder is None:
             raise ConfigError(
-                f"registry {spec.get('name', '?')!r}: unknown kind {kind!r} "
+                f"{path}: registry {spec.get('name', '?')!r}: unknown kind {kind!r} "
                 f"(known: {', '.join(sorted(BUILDERS))})"
             )
         # After the kind is known, so the answer is the vocabulary of the kind
@@ -1361,7 +1417,7 @@ def load(path: str | Path) -> Settings:
                 f"{path}: [[registry]] {spec.get('name', '?')!r} of kind {kind!r}",
                 absorbs=True,
             )
-        registry = builder(spec, root, path)
+        registry = _from_source(path, builder, spec, root, path)
         # Applied here rather than in each builder: every kind of registry can
         # be pointed at a different file set, and three copies of one line is
         # the thing this package exists to report.
@@ -1410,7 +1466,7 @@ def load(path: str | Path) -> Settings:
         # string constants at all, so the projection was empty and `check`
         # exited 0 the whole time. The wrong adapter, not a clean tree.
         empty_is_declared = _flag(
-            spec, "allow_empty", f"registry {registry.name!r}"
+            spec, "allow_empty", f"{path}: registry {registry.name!r}"
         )
         if not empty_is_declared and not any(True for _ in registry.entries()):
             unfitted.append(
@@ -1435,7 +1491,7 @@ def load(path: str | Path) -> Settings:
             closure_guard(registry)
         except NotImplementedError as exc:
             raise ConfigError(
-                f"registry {registry.name!r}: kind {kind!r} cannot be "
+                f"{path}: registry {registry.name!r}: kind {kind!r} cannot be "
                 f"closed. {exc}"
             ) from exc
 
@@ -1445,11 +1501,11 @@ def load(path: str | Path) -> Settings:
     _check_sites(registries, root, path)
     _check_regions(
         registries, path,
-        _strings(project.get("suffixes", (".py",)), f"{path}: [project] suffixes"),
+        _strings(project.get("suffixes", (".py",)), f"{project_path}: [project] suffixes"),
     )
     _check_scopes(
         registries, root,
-        _strings(project.get("suffixes", (".py",)), f"{path}: [project] suffixes"),
+        _strings(project.get("suffixes", (".py",)), f"{project_path}: [project] suffixes"),
         path,
     )
 
@@ -1466,32 +1522,32 @@ def load(path: str | Path) -> Settings:
         )
 
     claims = raw.get("claims", {})
+    path = claims_path
     _reject_unknown(claims, CLAIMS_KEYS, f"{path}: [claims]")
     # What git ignores is not this project's material, and every check here asks
     # that same question. Answered once, in the one place settings come from.
-    declared_exclude = _strings(project.get("exclude", ()), f"{path}: [project] exclude")
+    declared_exclude = _strings(project.get("exclude", ()), f"{project_path}: [project] exclude")
     baseline = root / project.get("baseline", BASELINE_NAME)
-    # Beside the config rather than under the root: the declarations belong to
-    # the config that names the checks they answer, and two configs sharing a
-    # root must not share one list of what is correct.
-    attestations_path = path.parent / ATTESTATIONS_PATH
+    # Beside the project anchor rather than under a possibly overridden root:
+    # moving the general record into .config/ must not move its attestations.
+    attestations_path = base / ATTESTATIONS_PATH
     try:
         attestations = load_attestations(attestations_path)
     except AttestationError as why:
         raise ConfigError(str(why)) from why
     own_files = _own_files(
         root,
-        (path, general_path, baseline, root / RATCHET_DIRECTORY, attestations_path),
+        (*config_paths, baseline, root / RATCHET_DIRECTORY, attestations_path),
     )
     exclude = declared_exclude + git_ignored(root) + own_files
     claim_suffixes = _strings(
         claims.get("suffixes", DEFAULT_CLAIM_SUFFIXES), f"{path}: [claims] suffixes"
     )
     citation_suffixes = _citation_suffixes(
-        raw.get("citations"), claim_suffixes, path
+        raw.get("citations"), claim_suffixes, citations_path
     )
     listed, resources_path = _resources(
-        raw.get("citations"), root, claim_suffixes, citation_suffixes, exclude, path
+        raw.get("citations"), root, claim_suffixes, citation_suffixes, exclude, citations_path
     )
     return Settings(
         root=root,
@@ -1502,8 +1558,8 @@ def load(path: str | Path) -> Settings:
         attestations=attestations,
         attestations_path=attestations_path,
         claims_declared=raw.get("claims") is not None,
-        suffixes=_strings(project.get("suffixes", (".py",)), f"{path}: [project] suffixes"),
-        max_sites=_max_sites(project, path),
+        suffixes=_strings(project.get("suffixes", (".py",)), f"{project_path}: [project] suffixes"),
+        max_sites=_max_sites(project, project_path),
         claim_suffixes=claim_suffixes,
         citation_suffixes=citation_suffixes,
         claim_file_suffixes=_claim_file_suffixes(claims, path),
@@ -1515,18 +1571,20 @@ def load(path: str | Path) -> Settings:
         signatures=_flag(claims, "signatures", f"{path}: [claims]"),
         external_timeout=float(claims.get("external_timeout", EXTERNAL_TIMEOUT)),
         oracle_timeout=float(claims.get("oracle_timeout", ORACLE_TIMEOUT)),
-        promised=_promised(raw.get("promise"), claims, path),
-        counts=_build_counts(raw.get("count", []), path,
-                             _commands(raw.get("command"), path)),
-        parities=_build_parities(raw.get("parity", []), path,
-                                 _commands(raw.get("command"), path),
+        promised=_promised(raw.get("promise"), claims,
+                           claims_path if claims.get("promised") is not None
+                           else source("promise")),
+        counts=_build_counts(raw.get("count", []), source("count"),
+                             _commands(raw.get("command"), source("command"))),
+        parities=_build_parities(raw.get("parity", []), source("parity"),
+                                 _commands(raw.get("command"), source("command")),
                                  [built.name for built in registries]),
-        funnels=_build_funnels(raw.get("interpose", []), path,
+        funnels=_build_funnels(raw.get("interpose", []), source("interpose"),
                                [built.name for built in registries]),
-        shapes=_build_shapes(raw.get("shape", []), path,
+        shapes=_build_shapes(raw.get("shape", []), source("shape"),
                              [built.name for built in registries]),
-        probes=_build_probes(raw.get("probe", []), path),
-        boundaries=_build_boundaries(raw.get("boundary", []), path),
+        probes=_build_probes(raw.get("probe", []), source("probe")),
+        boundaries=_build_boundaries(raw.get("boundary", []), source("boundary")),
         populations={
             **{registry_source(str(spec.get("name", ""))): fingerprint(spec)
                for spec in declarations},
@@ -1534,20 +1592,20 @@ def load(path: str | Path) -> Settings:
                for spec in raw.get("probe", [])},
         },
         baseline=baseline,
-        gates=_build_gates(raw.get("gate", []), path),
-        distinct=_build_distinct(raw.get("distinct"), registries, root, path),
+        gates=_build_gates(raw.get("gate", []), source("gate")),
+        distinct=_build_distinct(raw.get("distinct"), registries, root, source("distinct")),
         unfitted=tuple(unfitted),
         notices=tuple(
             message
             for registry in registries
             for message in getattr(registry, "notices", ())
         ),
-        accompany_max=_accompany_max(raw.get("citations"), path),
-        provenance=_provenance(raw.get("citations"), path),
-        stale_after=_stale_after(raw.get("citations"), path),
+        accompany_max=_accompany_max(raw.get("citations"), citations_path),
+        provenance=_provenance(raw.get("citations"), citations_path),
+        stale_after=_stale_after(raw.get("citations"), citations_path),
         resources=listed,
         resources_path=resources_path,
-        context=_build_context(raw.get("context"), path),
+        context=_build_context(raw.get("context"), source("context")),
     )
 
 

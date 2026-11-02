@@ -114,38 +114,40 @@ find out and it cannot fall behind the code the way a copy here would. A
 registry-shaped command run against a config with no registry refuses too,
 rather than scanning nothing and exiting 0.
 
-Declare your registries in `kinemata.toml`:
+Declare your registries in `.config/kinemata/general.yap`:
 
-```toml
-[project]
-root = "."
-exclude = ["tests/"]
+```yapyon
+project:
+  root: "."
+  exclude: ["tests/"]
 
-# Values: antipatterns are derived from the constants themselves.
-[[registry]]
-name = "constants"
-kind = "python-constants"
-modules = ["src/pkg/constants.py"]
+registry:
+  # Values: antipatterns are derived from the constants themselves.
+  - name: "constants"
+    kind: "python-constants"
+    modules: ["src/pkg/constants.py"]
 
-# Code: canonical helpers, declared by hand.
-[[registry]]
-name = "helpers"
-kind = "code-patterns"
+  # Code: canonical helpers, declared by hand.
+  - name: "helpers"
+    kind: "code-patterns"
+    entry:
+      - id: "run_or_die"
+        antipatterns: ["check\\s*=\\s*True"]
+        home: ["pkg/_run.py"]
 
-  [[registry.entry]]
-  id = "run_or_die"
-  antipatterns = ['check\s*=\s*True']
-  home = ["pkg/_run.py"]
-
-# Your own: a registry class you wrote, when no built-in adapter fits your data
-# model. One module, one attribute in it; every further key below is passed to
-# the class as a keyword argument.
-[[registry]]
-name = "keyspace"
-kind = "import"
-target = "mypkg.registries:KeyspaceRegistry"
-sections = ["core", "vault"]
+  # Your own: a registry class you wrote, when no built-in adapter fits your data
+  # model. One module, one attribute in it; every further key below is passed to
+  # the class as a keyword argument.
+  - name: "keyspace"
+    kind: "import"
+    target: "mypkg.registries:KeyspaceRegistry"
+    sections: ["core", "vault"]
 ```
+
+The file is a **Yapyon record**: literal data, not evaluated templates. Existing
+TOML configurations and the TOML examples below remain supported; the
+[configuration and migration reference](docs/introduction.md#configuration-and-migration)
+explains discovery, path anchoring, and moving one section at a time.
 
 The built-in kinds — `python-constants`, `yaml-mapping`, `toml-value`,
 `code-patterns`, `substitutions`, `bibliography` — are a convenience, **not the
@@ -348,7 +350,7 @@ mechanism that admits to being an allowlist in the next paragraph. On that date
 nobody has looked at them since the day somebody said they would. Extend it
 deliberately, or drive the list down. A note must be signed.
 
-**Keep `kinemata.toml` in the repository, not in a scratch directory.** Not
+**Keep your configuration in the repository, not in a scratch directory.** Not
 because a scan is precious — because **a number is only meaningful alongside the
 config that produced it.** An adopting project reported two figures for the same
 tree, 126 findings and 90, taken a day apart; neither was wrong and neither could
@@ -613,8 +615,8 @@ else, fails the step instead of going unread.
 **What it does not see**, since a checker that overstates its reach is the
 problem it is trying to solve: a step disabled by `if:`, a job nothing triggers,
 or a command that runs and checks nothing. It verifies that the text is present
-and uncommented. It does not parse YAML — the core takes no runtime
-dependencies — and it cannot tell a live step from a decorative one. By the
+and uncommented. It does not parse YAML or evaluate workflow conditions, so
+it cannot tell a live step from a decorative one. By the
 test above it is a **reminder**: an agent can edit the declaration and the
 workflow in one commit. What it converts is silent removal into *stated*
 removal, visible in a diff.
@@ -623,7 +625,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **1534 tests**, and
+The companion guard is a number with an oracle. This suite is **1578 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

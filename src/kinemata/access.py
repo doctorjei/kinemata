@@ -33,7 +33,7 @@ project cannot hand back a verdict. That is the part the old wording was really
 protecting.
 
 This module is the complement to that boundary, not a way around it. A registry
-built from ``kinemata.toml`` is already a live Python object carrying
+built from configuration is already a live Python object carrying
 ``declared``, ``resolve`` and ``detect``, so an adopting project's **own** test
 suite can consult the declaration while its own code runs::
 

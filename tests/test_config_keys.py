@@ -497,5 +497,9 @@ def test_this_repository_s_own_config_still_loads():
     """The check is worthless if it refuses the tree that ships it."""
     from pathlib import Path
 
-    config = load(Path(__file__).resolve().parent.parent / "kinemata.toml")
+    from kinemata.config import find_config
+
+    path = find_config(Path(__file__).resolve().parent.parent)
+    assert path is not None
+    config = load(path)
     assert config.gates and config.registries

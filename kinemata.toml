@@ -1,3 +1,0 @@
-# Discovery and project-relative path anchor during the staged Yapyon migration.
-# Configuration sections are declared in .config/kinemata/general.yap.
-# Keep this file until the discovery compatibility change is handled separately.

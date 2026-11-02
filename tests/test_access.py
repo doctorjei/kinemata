@@ -21,6 +21,7 @@ import pytest
 
 import kinemata
 from kinemata import ConfigError, Settings, UnknownRegistry, find_config, load, registry
+from kinemata.config import GENERAL_CONFIG_PATH
 
 #: The run-time surface. Each of these is a name an adopter may import, and
 #: therefore a name that cannot be withdrawn or re-spelled later.
@@ -135,7 +136,7 @@ def test_a_missing_config_refuses_rather_than_returning_nothing(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ConfigError) as caught:
         registry("keyspace")
-    assert "kinemata.toml" in str(caught.value)
+    assert GENERAL_CONFIG_PATH.as_posix() in str(caught.value)
 
 
 def test_an_unfitted_registry_is_named_rather_than_reported_absent(tmp_path):

@@ -65,7 +65,7 @@ from .bypass import (
 )
 from .citations import citations, index
 from .claims import CLAIMS_REGISTRY, Claim, ClaimsError, Verification, verify
-from .config import CONFIG_NAMES, ConfigError, Settings, find_config, load
+from .config import CONFIG_NAMES, ConfigError, Settings, config_directory, find_config, load
 from .confirm import ConfirmError, apply, dating, plan, redate
 from .context import measure
 from .contract import BaseRegistry, Entry, Registry, deferred_to, member
@@ -114,7 +114,7 @@ def _settings(args: argparse.Namespace) -> Settings:
         raise ConfigError(
             f"no {CONFIG_NAMES[0]} found (searched upward from the current directory)"
         )
-    if not args.config and path.parent != Path.cwd().resolve():
+    if not args.config and config_directory(path).resolve() != Path.cwd().resolve():
         print(f"warning: using config from {path}, above the current directory",
               file=sys.stderr)
     settings = load(path)
@@ -1922,31 +1922,31 @@ STARTER_CONFIG = '''\
 # file must declare at least one check -- a config nothing can fail is not a
 # configuration.
 
-[project]
-root = "."
-exclude = ["build/", "dist/"]
+project:
+  root: "."
+  exclude: ["build/", "dist/"]
 
 # Falsify what the documentation says about this tree: paths that do not exist,
 # links that do not resolve, commits that are not in history. Needs no registry.
-[claims]
-suffixes = [".md"]
-# historical = ["archives/"]   # a record of what was true is not a stale claim
+claims:
+  suffixes: [".md"]
+  # historical: ["archives/"]   # a record of what was true is not a stale claim
 
 # A claim deferred until a date, which is what stops a deferral from being an
 # ignore list. `path` defers a file the project will produce; `what` defers
 # anything else. Both need `until`.
 #
-# [[promise]]
-# path  = "docs/report.md"
-# until = "2026-12-01"
+# promise:
+#   - path: "docs/report.md"
+#     until: "2026-12-01"
 
 # A registry is one declared place per fact, and `check` fails on code that
 # re-derives one. Declare the constants module you already have:
 #
-# [[registry]]
-# name = "constants"
-# kind = "python-constants"
-# modules = ["src/pkg/constants.py"]
+# registry:
+#   - name: "constants"
+#     kind: "python-constants"
+#     modules: ["src/pkg/constants.py"]
 #
 # Adopting on a codebase that already fails: run `kinemata baseline --record`
 # once, locally, and commit the file. Never from CI.
@@ -1954,9 +1954,9 @@ suffixes = [".md"]
 # A ceiling on what a session loads. No default: measure what you carry today,
 # declare that, then drive it down.
 #
-# [context]
-# include = ["README.md", "docs/**/*.md"]
-# budget = 0
+# context:
+#   include: ["README.md", "docs/**/*.md"]
+#   budget: 0
 '''
 
 #: Gate rows matching the workflow ``init --ci`` writes. Kept beside it because
@@ -1964,13 +1964,11 @@ suffixes = [".md"]
 STARTER_GATES = '''
 # Checks this project requires, verified against the file meant to run them.
 # A deleted or commented-out step fails `kinemata claims`.
-[[gate]]
-command = "kinemata claims"
-note = "documentation, and this inventory"
-
-[[gate]]
-command = "kinemata check"
-note = "code that re-derives a declared fact"
+gate:
+  - command: "kinemata claims"
+    note: "documentation, and this inventory"
+  - command: "kinemata check"
+    note: "code that re-derives a declared fact"
 '''
 
 #: Through ``WORKFLOW_DIR`` rather than spelled again: `kinemata clusters`
@@ -2057,14 +2055,27 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     config = root / CONFIG_NAMES[0]
     workflow = root / WORKFLOW_PATH
-    for existing in (config, workflow if args.ci else None):
+    for existing in (*(root / name for name in CONFIG_NAMES),
+                     workflow if args.ci else None):
         if existing is not None and existing.exists():
             raise ConfigError(
                 f"{existing} already exists. Delete it or edit it by hand -- "
                 "this writes a starting point, it does not merge into one."
             )
 
+    for destination in (config, workflow if args.ci else None):
+        if destination is None:
+            continue
+        for directory in destination.parents:
+            if directory == root:
+                break
+            if directory.exists() and (
+                not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK)
+            ):
+                raise ConfigError(f"{directory} is not a writable directory.")
+
     body = STARTER_CONFIG + (STARTER_GATES if args.ci else "")
+    config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(body)
     written.append(config)
 

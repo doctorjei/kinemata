@@ -11,7 +11,7 @@ import pytest
 from kinemata.adapters.constants import PythonConstants
 from kinemata.bypass import scan, unused
 from kinemata.cli import build_parser, main
-from kinemata.config import ConfigError, load
+from kinemata.config import GENERAL_CONFIG_PATH, ConfigError, load
 from kinemata.contract import _BOUNDARY, _NAME_BOUNDARY, BaseRegistry, Entry
 from kinemata.gates import enforced
 from kinemata.report import review
@@ -1356,7 +1356,7 @@ def test_init_writes_a_config_that_runs_immediately(tmp_path):
     exist. The starter declares `[claims]`, which needs no registry, so the
     first command a project runs works before it has decided anything."""
     assert main(["init", str(tmp_path)]) == 0
-    config = tmp_path / "kinemata.toml"
+    config = tmp_path / GENERAL_CONFIG_PATH
     assert load(config).registries == []
     assert main(["claims", "-c", str(config)]) == 0
 
@@ -1395,7 +1395,7 @@ def test_init_ci_declares_the_gates_its_workflow_runs(tmp_path):
     assert main(["init", str(tmp_path), "--ci"]) == 0
     assert (tmp_path / ".github/workflows/kinemata.yml").is_file()
 
-    settings = load(tmp_path / "kinemata.toml")
+    settings = load(tmp_path / GENERAL_CONFIG_PATH)
     inventory = enforced(tmp_path, settings.gates)
     assert inventory.declared == 2
     assert not inventory.absent

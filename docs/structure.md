@@ -235,7 +235,7 @@ check guards.
 ### The run-time half, and what makes the pairing possible
 
 Naming a boundary and leaving the far side empty is half an answer, so the far side is published.
-A registry declared in `kinemata.toml` becomes an ordinary Python object once loaded — carrying
+A registry declaration becomes an ordinary Python object once loaded — carrying
 `declared`, `resolve` and `detect` — and the loader is importable. An adopting project's **own**
 test suite can therefore consult the declaration while its own code runs:
 

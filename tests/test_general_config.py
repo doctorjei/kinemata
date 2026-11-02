@@ -1,4 +1,4 @@
-"""The optional Yapyon record supplements, but never replaces, TOML config."""
+"""Canonical Yapyon records load directly and retain legacy TOML compatibility."""
 
 from __future__ import annotations
 
@@ -11,7 +11,14 @@ import yapyon
 
 from kinemata.attestations import ATTESTATIONS_PATH
 from kinemata.baseline import BASELINE_NAME
-from kinemata.config import GENERAL_CONFIG_PATH, ConfigError, load
+from kinemata.config import (
+    GENERAL_CONFIG_PATH,
+    LEGACY_CONFIG_NAMES,
+    ConfigError,
+    config_directory,
+    find_config,
+    load,
+)
 
 
 def write_toml(tmp_path, body):
@@ -25,6 +32,10 @@ def write_general(tmp_path, body):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(textwrap.dedent(body).lstrip())
     return path
+
+
+def legacy_document(path):
+    return tomllib.loads(path.read_text()) if path.is_file() else {}
 
 
 def registry(tmp_path):
@@ -121,7 +132,7 @@ def test_this_repositorys_project_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "project" not in tomllib.loads(toml.read_text())
+    assert "project" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["project"] == {
         "root": ".",
@@ -130,7 +141,7 @@ def test_this_repositorys_project_section_is_the_general_record():
         ],
     }
 
-    settings = load(toml)
+    settings = load(general)
 
     assert settings.root == root
     assert settings.declared_exclude == tuple(document["project"]["exclude"])
@@ -143,7 +154,7 @@ def test_this_repositorys_claims_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "claims" not in tomllib.loads(toml.read_text())
+    assert "claims" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["claims"] == {
         "suffixes": [".md", ".py"],
@@ -151,7 +162,7 @@ def test_this_repositorys_claims_section_is_the_general_record():
         "external": True,
     }
 
-    settings = load(toml)
+    settings = load(general)
 
     assert settings.claims_declared
     assert settings.claim_suffixes == tuple(document["claims"]["suffixes"])
@@ -165,7 +176,7 @@ def test_this_repositorys_citations_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "citations" not in tomllib.loads(toml.read_text())
+    assert "citations" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["citations"] == {
         "provenance": True,
@@ -173,7 +184,7 @@ def test_this_repositorys_citations_section_is_the_general_record():
         "resources": "docs/resources.toml",
     }
 
-    settings = load(toml)
+    settings = load(general)
 
     assert settings.provenance is document["citations"]["provenance"]
     assert settings.citation_suffixes == tuple(document["citations"]["suffixes"])
@@ -186,13 +197,13 @@ def test_this_repositorys_count_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "count" not in tomllib.loads(toml.read_text())
+    assert "count" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert [item["label"] for item in document["count"]] == [
         "test count", "projection budget", "changelog heading",
     ]
 
-    settings = load(toml)
+    settings = load(general)
 
     assert [item.label for item in settings.counts] == [
         item["label"] for item in document["count"]
@@ -209,11 +220,11 @@ def test_this_repositorys_gate_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "gate" not in tomllib.loads(toml.read_text())
+    assert "gate" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["gate"]
 
-    settings = load(toml)
+    settings = load(general)
 
     assert [(gate.command, gate.where, gate.note) for gate in settings.gates] == [
         (item["command"], tuple(item.get("where", ())), item["note"])
@@ -229,7 +240,7 @@ def test_this_repositorys_boundary_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "boundary" not in tomllib.loads(toml.read_text())
+    assert "boundary" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     expected = [
         Boundary(
@@ -239,7 +250,7 @@ def test_this_repositorys_boundary_section_is_the_general_record():
         for item in document["boundary"]
     ]
     assert expected
-    settings = load(toml)
+    settings = load(general)
 
     assert list(settings.boundaries) == expected
     assert [rule.semantic_fingerprint() for rule in settings.boundaries] == [
@@ -253,10 +264,10 @@ def test_this_repositorys_promise_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "promise" not in tomllib.loads(toml.read_text())
+    assert "promise" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["promise"]
-    settings = load(toml)
+    settings = load(general)
 
     assert [
         (item.what, item.until.isoformat(), item.note, item.by)
@@ -275,10 +286,10 @@ def test_this_repositorys_registry_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert "registry" not in tomllib.loads(toml.read_text())
+    assert "registry" not in legacy_document(toml)
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["registry"]
-    settings = load(toml)
+    settings = load(general)
 
     assert [registry.name for registry in settings.registries] == [
         item["name"] for item in document["registry"]
@@ -296,10 +307,10 @@ def test_this_repositorys_parity_section_is_the_general_record():
     toml = root / "kinemata.toml"
     general = root / GENERAL_CONFIG_PATH
 
-    assert tomllib.loads(toml.read_text()) == {}
+    assert legacy_document(toml) == {}
     document = yapyon.loads_record(general.read_text(), source=str(general))
     assert document["parity"]
-    settings = load(toml)
+    settings = load(general)
 
     assert [
         (oracle.registry, oracle.command, oracle.relation, oracle.extract)
@@ -308,3 +319,304 @@ def test_this_repositorys_parity_section_is_the_general_record():
         (item["registry"], tuple(item["command"]), item["relation"], item["extract"])
         for item in document["parity"]
     ]
+
+
+@pytest.mark.parametrize("name", LEGACY_CONFIG_NAMES)
+def test_legacy_discovery_still_finds_the_nearest_toml_config(tmp_path, name):
+    path = tmp_path / name
+    path.write_text("[claims]\n")
+    child = tmp_path / "src" / "pkg"
+    child.mkdir(parents=True)
+
+    assert find_config(child) == path
+    assert load(path).root == tmp_path
+
+
+def test_general_discovery_needs_no_toml_anchor(tmp_path):
+    path = write_general(tmp_path, 'claims:\n  suffixes: [".md"]\n')
+    child = tmp_path / "src" / "pkg"
+    child.mkdir(parents=True)
+
+    assert not any((tmp_path / name).exists() for name in LEGACY_CONFIG_NAMES)
+    assert find_config(child) == path
+    assert load(path).root == tmp_path
+    assert config_directory(path) == tmp_path
+
+
+def test_general_discovery_prefers_the_record_within_the_same_project(tmp_path):
+    write_toml(tmp_path, '[project]\nroot = "."\n')
+    path = write_general(tmp_path, 'claims:\n  suffixes: [".md"]\n')
+
+    assert find_config(tmp_path) == path
+    assert load(path).claims_declared
+
+
+def test_nearest_legacy_project_wins_over_an_ancestor_general_config(tmp_path):
+    write_general(tmp_path, "claims: {}\n")
+    child = tmp_path / "child"
+    child.mkdir()
+    local = write_toml(child, "[claims]\n")
+
+    assert find_config(child) == local
+    assert load(local).root == child
+
+
+def test_split_configuration_is_equivalent_from_either_entrypoint(tmp_path):
+    toml = write_toml(tmp_path, registry(tmp_path))
+    general = write_general(tmp_path, 'claims:\n  suffixes: [".md"]\n')
+
+    legacy = load(toml)
+    canonical = load(general)
+
+    assert canonical.root == legacy.root == tmp_path
+    assert canonical.claim_suffixes == legacy.claim_suffixes
+    assert canonical.populations == legacy.populations
+    assert set(canonical.exclude) == set(legacy.exclude)
+    assert set(canonical.own_files) == set(legacy.own_files)
+    assert [item.name for item in canonical.registries] == [
+        item.name for item in legacy.registries
+    ]
+
+
+def test_split_duplicates_are_refused_from_the_general_entrypoint(tmp_path):
+    toml = write_toml(tmp_path, "[claims]\n")
+    general = write_general(tmp_path, "claims: {}\n")
+
+    with pytest.raises(ConfigError) as caught:
+        load(general)
+
+    assert str(toml) in str(caught.value)
+    assert str(general) in str(caught.value)
+    assert "'claims'" in str(caught.value)
+
+
+@pytest.mark.parametrize("project_root", [".", "source-tree"])
+def test_standalone_general_paths_and_sidecars_remain_project_anchored(tmp_path, project_root):
+    from kinemata.boundary import RATCHET_DIRECTORY
+
+    (tmp_path / project_root).mkdir(exist_ok=True)
+    general = write_general(tmp_path, f'''
+        project:
+          root: "{project_root}"
+        claims: {{}}
+        boundary:
+          - name: "layers"
+            kind: "imports"
+            imports: ["forbidden"]
+    ''')
+    attestations = tmp_path / ATTESTATIONS_PATH
+    attestations.write_text('''attestations:
+  - registry: "claims"
+    entry: "path"
+    antipattern: "missing.md"
+    path: "README.md"
+    text: "missing.md"
+    correct: "An illustration, not a local path."
+''')
+
+    settings = load(general)
+    root = (tmp_path / project_root).resolve()
+
+    assert settings.root == root
+    assert settings.baseline == root / BASELINE_NAME
+    assert settings.attestations_path == attestations
+    assert len(settings.attestations) == 1
+    assert settings.boundaries[0].artifact_path(root).parent == root / RATCHET_DIRECTORY
+
+
+def test_explicit_custom_yapyon_is_standalone_and_uses_its_parent(tmp_path):
+    write_toml(tmp_path, "[claims]\n")
+    write_general(tmp_path, "this is deliberately not a record\n")
+    custom = tmp_path / "custom.yap"
+    custom.write_text('claims:\n  suffixes: [".txt"]\n')
+
+    settings = load(custom)
+
+    assert settings.root == tmp_path
+    assert settings.claim_suffixes == (".txt",)
+    assert settings.attestations_path == tmp_path / ATTESTATIONS_PATH
+
+
+@pytest.mark.parametrize("suffix", [".toml", ".yap"])
+def test_config_decode_errors_name_the_file_and_do_not_escape(tmp_path, suffix):
+    path = tmp_path / ("config" + suffix)
+    path.write_bytes(b"\xff")
+
+    with pytest.raises(ConfigError) as caught:
+        load(path)
+
+    assert str(path) in str(caught.value)
+
+
+def test_general_read_errors_name_the_file_and_do_not_escape(tmp_path, monkeypatch):
+    general = write_general(tmp_path, "claims: {}\n")
+
+    def denied(self, *args, **kwargs):
+        raise PermissionError("denied for test")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(ConfigError) as caught:
+        load(general)
+
+    assert str(general) in str(caught.value)
+    assert "denied for test" in str(caught.value)
+
+
+@pytest.mark.parametrize("body", [
+    "claims: y'{missing}'\n",
+    "1: 'not a section'\n",
+    "claims: None\n",
+    "gate: ['not a table']\n",
+])
+def test_invalid_general_records_or_section_shapes_are_config_errors(tmp_path, body):
+    general = write_general(tmp_path, body)
+
+    with pytest.raises(ConfigError) as caught:
+        load(general)
+
+    assert str(general) in str(caught.value)
+
+
+@pytest.mark.parametrize("body", [
+    "project: {typo: 1}\n",
+    "claims: {typo: 1}\n",
+    "citations: {typo: 1}\n",
+    "context: {typo: 1}\n",
+    "gate: [{typo: 1}]\n",
+    "count: [{typo: 1}]\n",
+    "parity: [{typo: 1}]\n",
+    "shape: [{typo: 1}]\n",
+    "interpose: [{typo: 1}]\n",
+    "probe: [{typo: 1}]\n",
+    "boundary: [{typo: 1}]\n",
+    "promise: [{typo: 1}]\n",
+    "distinct: [{typo: 1}]\n",
+    'registry: [{name: "values", kind: "python-constants", typo: 1}]\n',
+])
+def test_general_section_errors_name_their_source_not_the_toml_file(tmp_path, body):
+    toml = write_toml(tmp_path, "# compatibility anchor\n")
+    general = write_general(tmp_path, body + "command: {}\n")
+    # A valid independent check allows malformed policy-only sections to reach
+    # their own validators rather than the no-check guard.
+    if not body.startswith("claims:"):
+        toml.write_text("[claims]\n")
+
+    with pytest.raises(ConfigError) as caught:
+        load(toml)
+
+    message = str(caught.value)
+    assert str(general) in message
+    assert str(toml) not in message
+    assert "typo" in message
+
+
+def test_legacy_section_errors_keep_their_source_with_a_general_companion(tmp_path):
+    toml = write_toml(tmp_path, '[project]\nexlcude = ["x/"]\n')
+    general = write_general(tmp_path, "claims: {}\n")
+
+    with pytest.raises(ConfigError) as caught:
+        load(general)
+
+    assert str(toml) in str(caught.value)
+    assert str(general) not in str(caught.value)
+
+
+def test_general_registry_builder_errors_are_located_at_the_declaration(tmp_path):
+    toml = write_toml(tmp_path, "[claims]\n")
+    general = write_general(tmp_path, '''
+        registry:
+          - name: "values"
+            kind: "python-constants"
+            modules: ["missing.py"]
+    ''')
+
+    with pytest.raises(ConfigError) as caught:
+        load(toml)
+
+    assert str(general) in str(caught.value)
+    assert "missing.py" in str(caught.value)
+
+
+def test_general_unknown_root_section_names_the_general_file(tmp_path):
+    toml = write_toml(tmp_path, "[claims]\n")
+    general = write_general(tmp_path, "gates: []\n")
+
+    with pytest.raises(ConfigError) as caught:
+        load(toml)
+
+    assert str(general) in str(caught.value)
+    assert str(toml) not in str(caught.value)
+
+
+def test_cli_only_announces_a_general_config_inherited_from_another_project(
+    tmp_path, monkeypatch, capsys,
+):
+    from kinemata.cli import main
+
+    general = write_general(tmp_path, "claims: {}\n")
+    child = tmp_path / "src"
+    child.mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert main(["claims"]) == 0
+    assert "above the current directory" not in capsys.readouterr().err
+
+    monkeypatch.chdir(child)
+    assert main(["claims"]) == 0
+    assert str(general) in capsys.readouterr().err
+    assert main(["claims", "--config", str(general)]) == 0
+    assert "above the current directory" not in capsys.readouterr().err
+
+
+def test_init_emits_a_record_and_the_cli_discovers_it_without_an_anchor(tmp_path, monkeypatch):
+    from kinemata.cli import main
+
+    assert main(["init", str(tmp_path)]) == 0
+    general = tmp_path / GENERAL_CONFIG_PATH
+    assert yapyon.loads_record(general.read_text())["claims"]["suffixes"] == [".md"]
+    assert not any((tmp_path / name).exists() for name in LEGACY_CONFIG_NAMES)
+    monkeypatch.chdir(tmp_path)
+    assert find_config() == general
+    assert main(["claims"]) == 0
+
+
+@pytest.mark.parametrize("existing", [*LEGACY_CONFIG_NAMES, GENERAL_CONFIG_PATH.as_posix()])
+def test_init_refuses_every_supported_existing_config_before_writing(tmp_path, existing):
+    from kinemata.cli import main
+
+    path = tmp_path / existing
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# keep this\n")
+
+    assert main(["init", str(tmp_path), "--ci"]) == 2
+    assert path.read_text() == "# keep this\n"
+    assert not (tmp_path / ".github").exists()
+
+
+@pytest.mark.parametrize("parent", [".config", ".config/kinemata", ".github", ".github/workflows"])
+def test_init_refuses_a_file_in_either_destination_parent_without_half_scaffolding(
+    tmp_path, parent,
+):
+    from kinemata.cli import main
+
+    path = tmp_path / parent
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not a directory\n")
+
+    assert main(["init", str(tmp_path), "--ci"]) == 2
+    assert path.read_text() == "not a directory\n"
+    assert not (tmp_path / GENERAL_CONFIG_PATH).is_file()
+    assert not (tmp_path / ".github/workflows/kinemata.yml").is_file()
+
+
+def test_init_refuses_an_unwritable_config_parent_without_half_scaffolding(tmp_path):
+    from kinemata.cli import main
+
+    parent = tmp_path / GENERAL_CONFIG_PATH.parent
+    parent.mkdir(parents=True)
+    parent.chmod(0o500)
+    try:
+        assert main(["init", str(tmp_path), "--ci"]) == 2
+        assert not (tmp_path / GENERAL_CONFIG_PATH).exists()
+        assert not (tmp_path / ".github").exists()
+    finally:
+        parent.chmod(0o700)

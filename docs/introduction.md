@@ -12,9 +12,9 @@ that re-derives information a registry already declares, and gates on it.
 | Item | Value |
 |---|---|
 | Python | ≥ 3.11 (`tomllib`) |
-| Runtime dependencies | none in the core |
+| Runtime dependencies | `yapyon>=0.6,<0.7` — configuration is read as literal records |
 | Optional | `PyYAML>=6` — required only by `kind = "yaml-mapping"` |
-| Config file | `kinemata.toml`, discovered upward from CWD; `-c` overrides |
+| Config file | `.config/kinemata/general.yap`, discovered upward from CWD; legacy TOML remains supported; `-c` overrides |
 | Baseline file | declared as `BASELINE_NAME` in `baseline.py`; `[project] baseline` overrides |
 
 ```bash
@@ -27,6 +27,70 @@ than to a pre-release — pip skips pre-releases only while some other version s
 requirement. The interfaces are still not settled — this is a `0.x` — and an unpinned dependency
 changes meaning without changing spelling. The index says what is published; this sentence
 deliberately does not.
+
+---
+
+## Configuration and migration
+
+The default configuration is `.config/kinemata/general.yap`, a **Yapyon record**:
+ordinary mappings, lists and literals, with no deferred expressions or calls
+resolved by the format loader. A declared command or `module:attribute` still
+runs where the corresponding kinemata mechanism requires it; loading a record
+does not make those explicit execution capabilities inert.
+
+```yapyon
+project:
+  root: "."
+  exclude: ["tests/"]
+claims:
+  suffixes: [".md"]
+```
+
+`kinemata init` writes a record at that location. It does not replace or merge
+into an existing supported configuration. `init --ci` also writes a GitHub
+Actions workflow; that workflow remains YAML because GitHub owns its format.
+
+### Discovery and paths
+
+Discovery searches from the current directory upward. At each directory it
+looks for the canonical Yapyon file first, then :shown:`kinemata.toml` and
+:shown:`.kinemata.toml`. The nearest configuration wins: a parent project's
+Yapyon file does not override a child project's legacy TOML file. `-c/--config`
+selects a file explicitly instead of searching.
+
+For the canonical Yapyon path, the **project directory above `.config/`** is the
+base for `project.root`, not the directory containing the Yapyon file. Thus
+`root: "."` still means the repository root. An explicitly selected file outside
+the canonical layout uses its containing directory as the base. The baseline,
+ratchet and registry source paths remain relative to the resulting project
+root; attestations remain at `.config/kinemata/attestations.yap` relative to the
+configuration base. Moving the declarations into the canonical file does not
+move or rewrite those sidecars.
+
+### Existing TOML and a staged migration
+
+TOML-only configurations remain supported. The TOML examples in this reference
+use the same declaration keys; a TOML table becomes a Yapyon mapping, and an
+array of tables becomes a list of mappings. Yapyon booleans are `True` and
+`False`; regex backslashes in ordinary quoted strings must be escaped rather
+than copied from TOML's literal-string syntax.
+
+A project can move **one complete top-level section at a time** from its legacy
+TOML file into the canonical Yapyon record. When both files exist at the same
+configuration base, loading either entry point reads their complementary
+sections. A section declared in both is an error naming both files, **not** an
+override: neither declaration silently wins. During that transition all paths
+keep the same project base. An explicitly selected custom Yapyon file outside
+the canonical layout is standalone; it does not pull in a nearby legacy file.
+
+Once every section has moved, the empty TOML anchor is unnecessary and can be
+removed. Update any saved `-c/--config` arguments that explicitly name that old
+file before removing it; an explicit missing path is not redirected. A
+data-preserving migration leaves declaration fingerprints unchanged;
+it does not require re-recording the baseline. This concerns the general
+configuration only: YAML or TOML files read by adapters, the JSON baseline,
+JSONL run artifacts, and files owned by other tools retain their current
+formats and contracts.
 
 ---
 
@@ -697,7 +761,7 @@ published, until its first release.
 **`import` is the extension point**, and the list above is not the boundary of what a registry can
 be. A project whose data model no built-in adapter fits writes the adapter itself — most usefully
 the `declared()` override, for a keyspace that is closed but not flat and whose membership only
-the project can answer — and names it from `kinemata.toml`:
+the project can answer — and names it from its configuration:
 
 ```toml
 [[registry]]
@@ -2028,7 +2092,7 @@ down, and the two shapes at the end are the findings that matter most.
   entry below for the measured size of what is left.
   ⚑ **It is a reminder, not a catch**, in the sense `docs/structure.md` §1 uses: the plugin is
   loaded by the adopting project's own test configuration and the funnel is named in its own
-  `kinemata.toml`, both editable by the agent being constrained. What it buys is **reach** — over an identifier assembled
+  general configuration, both editable by the agent being constrained. What it buys is **reach** — over an identifier assembled
   internally, which never appears as a literal and crosses no boundary a static check guards — and
   not enforcement against someone determined to remove it.
   ⚑ **Two of its ways of looking clean are reported rather than assumed away.** A funnel that could
@@ -2189,7 +2253,7 @@ down, and the two shapes at the end are the findings that matter most.
   with vacuity counted per group rather than once — the group key coming from a project-supplied
   predicate, on the precedent the tier-4 escape already sets, rather than from an expression
   language this package has refused once already.
-- **~~A project cannot supply its own registry adapter from `kinemata.toml`.~~** True until
+- **~~A project cannot supply its own registry adapter from :shown:`kinemata.toml`.~~** True until
   2026-09-09, and the first thing the first outside audit found: `config.BUILDERS` was a fixed
   table of kinds with no plugin path, so the `declared()` override the contract invites was
   reachable only by importing kinemata as a library. Closed the same day by `kind = "import"`,
