@@ -213,3 +213,134 @@ count:
     pattern: "^## (Unreleased|\\d+\\.\\d+\\.\\d+[a-zA-Z0-9.]*)$"
     command: ["{python}", "-c", "import re, tomllib, pathlib; v = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version']; print('heading=' + ('Unreleased' if re.search(r'\\.dev\\d+$', v) else v))"]
     extract: "heading=(\\S+)"
+
+# The checks that must run, and the workflow that must run them. Deleting a
+# step from CI now fails this gate instead of quietly passing; the only way to
+# make it pass again is to delete the declaration too, which is a visible edit.
+#
+# Declared because the alternative has failed here three times: a registry over
+# the wrong adapter that scanned nothing for six commits, `doc-check`'s
+# exclusions growing until it reported clean, and two numbers in prose that no
+# oracle covered. Green and inert read identically from outside.
+#
+# A reminder, not a catch -- an agent can edit both files in one commit. Branch
+# protection with these jobs as required status checks is what makes them real.
+gate:
+  - command: "pytest -q"
+    note: "the suite itself"
+
+  - command: "kinemata check"
+    note: "the tool against its own source"
+
+  - command: "kinemata claims"
+    note: "documentation, and this inventory"
+
+# The closed-world catch. Declared 2026-09-11, a day after it began gating here:
+# the `sources` bibliography became the first registry in this tree that can
+# recognize its own identifiers, and nothing wired the catch into CI. A catch
+# that does not run where the agent cannot reach it is a reminder wearing a
+# catch's clothes -- and this inventory exists precisely to notice that.
+  - command: "kinemata undeclared"
+    note: "a citation naming a key no entry declares"
+
+  - command: "ruff check"
+    note: "lint; the rule set is declared in pyproject.toml"
+
+# **The commands that are not gates, declared so that deleting one is visible.**
+#
+# Boarded after the third time a non-gating command broke and nothing noticed:
+# `context` was missing from this project's own command table, `undeclared`
+# gated locally for a day while nothing in CI ran it, and `confirm` refused
+# outright -- exit 2, before examining one citation -- for most of a day.
+#
+# A gate says *this check must run*. These say *this command must still work*,
+# which is a weaker claim about the tree and the same claim about the tool. They
+# are declared here for the reason the five above are: the workflow is editable
+# by the agent it constrains, so a step that quietly disappears has to fail
+# something.
+#
+# ⚑ They are counted with the gates in `kinemata claims` output, which conflates
+# two senses of the word in one number. Accepted rather than fixed with a second
+# table: the inventory answers "is every declared command still run here", and
+# that question is the same for both.
+
+  - command: "kinemata ids"
+    note: "the projection; advisory, and the smallest thing an agent reads"
+
+  - command: "kinemata review -v"
+    note: "the advisory scan, with weak signals and suppressions listed"
+
+  - command: "kinemata clusters -v"
+    note: "repeated text with no declared home; advisory, never gates"
+
+  - command: "kinemata unused"
+    note: "declared entries nothing mentions; a review list, never a cut list"
+
+  - command: "kinemata stale"
+    note: "the citation clock; reports 0 of 0 here, which is still a run"
+
+  - command: "kinemata cite"
+    note: "the reverse index; it reported zero sites for keys that had three"
+
+  - command: "kinemata baseline"
+    note: "what the gate already accepts, printed without --record"
+
+  - command: "kinemata confirm"
+    note: "the writer, dry run. --write is deliberately not run unattended"
+
+  - command: "kinemata stamp"
+    note: "the codec; reads no config, which is the property being pinned"
+
+# **The artifact, declared like every other thing that must keep running.**
+#
+# Added 2026-09-13, when building a source distribution by hand for the first
+# time found the package shipping a test that could not pass where it was sent:
+# the CI-matrix check reads a workflow file an sdist does not carry. The suite
+# was green here and red one directory away, and nothing in this inventory could
+# have said so, because nothing had ever left the repository.
+#
+# `python -m build` is not a kinemata command, and that is the point -- this
+# inventory asks whether a declared step still runs, and the step being somebody
+# else's tool changes nothing about the question.
+  - command: "python -m build"
+    note: "the sdist and wheel are produced at all"
+
+  - command: "/tmp/wheelenv/bin/kinemata --help"
+    note: "the console script runs from an installed wheel, not from the source tree"
+
+  - command: "cd /tmp/sdist && /tmp/sdistenv/bin/pytest -q"
+    note: "the sdist builds and tests itself away from this tree"
+
+# Asserted at exit 2 rather than run for a zero. This repository has never
+# declared `[context]`, so refusing is what the command does here and a refusal
+# is a claim like any other -- see the step, which fails on any other code.
+  - command: "kinemata context"
+    note: "the session-load ceiling; refuses here, and the step pins the refusal"
+
+# No longer one of the refusing four. This repository declared no `[[parity]]`
+# for its whole life -- no registry here had a set the code could print, the
+# bibliography being a list of citations rather than something produced -- and
+# both this note and the step asserted the refusal. `tree-version` is the set
+# that changed it: the index produces it, and this tree declares one member.
+#
+# It is the only gate here that reads the network, after `claims`.
+  - command: "kinemata parity"
+    note: "the tree's version against what the index already carries"
+
+# The third of the same shape. This repository's own declarations are a
+# bibliography and two negative registries, and a rule about the shape of a
+# citation entry would be a rule with one carrier and no reader -- so nothing
+# declares `[[shape]]` and the command refuses.
+  - command: "kinemata shape"
+    note: "a declaration against its own shape; refuses here, and the step pins it"
+
+# The fourth of the same shape, and the reason is the sharpest of the four:
+# a probe calls the project's own code, and this project's "code" is the tool
+# doing the calling. Declaring a probe here would mean kinemata probing
+# kinemata, which the suite already does directly and better -- so nothing
+# declares `[[probe]]` and the command refuses.
+  - command: "kinemata probe"
+    note: "what the code accepts and refuses; refuses here, and the step pins it"
+
+  - command: "kinemata boundary"
+    note: "AST import layers and resolved call homes"

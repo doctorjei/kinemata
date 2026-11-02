@@ -201,3 +201,21 @@ def test_this_repositorys_count_section_is_the_general_record():
         tuple(item["command"]) for item in document["count"]
     ]
     assert settings.counts[-1].occurrence == document["count"][-1]["occurrence"]
+
+
+def test_this_repositorys_gate_section_is_the_general_record():
+    """The migrated command inventory reaches the gate checker without loss."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "gate" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["gate"]
+
+    settings = load(toml)
+
+    assert [(gate.command, gate.where, gate.note) for gate in settings.gates] == [
+        (item["command"], tuple(item.get("where", ())), item["note"])
+        for item in document["gate"]
+    ]
