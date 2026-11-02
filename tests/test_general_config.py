@@ -288,3 +288,23 @@ def test_this_repositorys_registry_section_is_the_general_record():
         registry_source(item["name"]): fingerprint(item)
         for item in document["registry"]
     }
+
+
+def test_this_repositorys_parity_section_is_the_general_record():
+    """The final move keeps the oracle, relation, and extraction unchanged."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert tomllib.loads(toml.read_text()) == {}
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["parity"]
+    settings = load(toml)
+
+    assert [
+        (oracle.registry, oracle.command, oracle.relation, oracle.extract)
+        for oracle in settings.parities
+    ] == [
+        (item["registry"], tuple(item["command"]), item["relation"], item["extract"])
+        for item in document["parity"]
+    ]

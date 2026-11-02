@@ -503,3 +503,33 @@ registry:
     kind: "toml-value"
     source: "pyproject.toml"
     path: ["project", "version"]
+
+# The version in the tree must not be one the index already carries.
+#
+# Between a release and the next bump, a tree sits on a published version --
+# and `pip install "kinemata @ git+https://...@<sha>"` then builds the metadata,
+# sees that version already installed and **skips**. The install succeeds, the
+# suite passes, and whoever was validating a fix reports back that it works
+# having never fetched it. This project shipped that window, and an adopter
+# reproduced it independently in a tree sharing none of our code, which is what
+# moved it from an anecdote to something worth declaring.
+#
+# The post-release `.dev` bump is the fix; this is the check that the fix
+# happened. A step in a procedure is forgotten, which is the argument this
+# repository already makes about its own changelog gate.
+#
+# Cache-busting is not decoration. PyPI's JSON has reported the previous version
+# as latest while the new one was on the index, and a cached read here makes the
+# gate pass wrongly -- the one failure it exists to prevent. The header alone
+# does not reach a CDN; the changing query parameter is what does.
+#
+# `disjoint` refuses an oracle that produced nothing, so this also fails if the
+# index read returns an empty set rather than quietly agreeing with itself.
+parity:
+  - registry: "tree-version"
+    relation: "disjoint"
+    command:
+      - "{python}"
+      - "-c"
+      - "import json,time,urllib.request; u=\"https://pypi.org/pypi/kinemata/json?_=\"+str(int(time.time()*1000)); r=urllib.request.Request(u,headers={\"Cache-Control\":\"no-cache\"}); [print(v) for v in json.load(urllib.request.urlopen(r,timeout=30))[\"releases\"]]"
+    extract: "(?m)^(\\S+)$"
