@@ -245,3 +245,23 @@ def test_this_repositorys_boundary_section_is_the_general_record():
     assert [rule.semantic_fingerprint() for rule in settings.boundaries] == [
         rule.semantic_fingerprint() for rule in expected
     ]
+
+
+def test_this_repositorys_promise_section_is_the_general_record():
+    """The migrated deferrals retain their subjects, dates, and signatures."""
+    root = Path(__file__).resolve().parent.parent
+    toml = root / "kinemata.toml"
+    general = root / GENERAL_CONFIG_PATH
+
+    assert "promise" not in tomllib.loads(toml.read_text())
+    document = yapyon.loads_record(general.read_text(), source=str(general))
+    assert document["promise"]
+    settings = load(toml)
+
+    assert [
+        (item.what, item.until.isoformat(), item.note, item.by)
+        for item in settings.promised
+    ] == [
+        (item["what"], item["until"], item["note"], item["by"])
+        for item in document["promise"]
+    ]
