@@ -448,8 +448,16 @@ def strings(value: Any, what: str) -> tuple[str, ...]:
     this is the one reader so the next list key does not have to be found.
 
     A mapping is refused too: it iterates as its keys, the same silent
-    reinterpretation. Items are taken as text, as they always were.
+    reinterpretation. **Items must be text as well**: ``suffixes = [1]`` used to
+    read as ``("1",)`` and ``where = [["ci"]]`` as ``("['ci']",)``, the scalar
+    defect :func:`string` refuses, one level down. :func:`sequence` checks the
+    list alone, for a key whose items keep their declared type.
     """
+    return tuple(string(item, f"{what} item") for item in sequence(value, what))
+
+
+def sequence(value: Any, what: str) -> tuple[Any, ...]:
+    """A declared list, items untouched -- refused when it is a string or mapping."""
     if isinstance(value, str):
         raise ValueError(
             f"{what} is a list, and {value!r} is a string -- which would be read "
@@ -457,7 +465,7 @@ def strings(value: Any, what: str) -> tuple[str, ...]:
         )
     if not isinstance(value, (list, tuple)):
         raise ValueError(f"{what} is a list, not {type(value).__name__}: {value!r}")
-    return tuple(str(item) for item in value)
+    return tuple(value)
 
 
 def string(value: Any, what: str) -> str:

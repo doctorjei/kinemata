@@ -99,7 +99,9 @@ from .contract import (
     field_path,
     member,
     missing_members,
+    sequence,
     spell_path,
+    string,
     strings,
     usable_boundary,
 )
@@ -703,7 +705,7 @@ def _build_toml_value(spec: dict[str, Any], root: Path, path: Path) -> BaseRegis
     putting it on the declared side of a ``disjoint`` parity is how a tree
     claims it is not sitting on a version the index already has.
     """
-    name = str(spec.get("name", "?"))
+    name = _text(spec.get("name", "?"), f"{path}: [[registry]] name")
     source = spec.get("source")
     if not source:
         raise ConfigError(f"registry {name!r}: needs 'source'")
@@ -1161,7 +1163,7 @@ def _build_import(spec: dict[str, Any], root: Path, path: Path) -> Registry:
     # already carries a name, and overwriting it with a default nobody wrote
     # would rename the registry in every report for no reason.
     if spec.get("name"):
-        registry.name = str(spec["name"])
+        registry.name = _text(spec["name"], f"{path}: [[registry]] name")
     return registry
 
 
@@ -1411,6 +1413,11 @@ def load(path: str | Path) -> Settings:
         # Refused rather than renamed or suffixed. Guessing what the project
         # meant is how a declaration stops saying what it says, and these are
         # the only two names in the file that are not the project's to choose.
+        # First, because everything after this hashes or prints them: a list
+        # `name` crashed the reserved-name test, and an integer one loaded.
+        for key in ("name", "kind"):
+            if isinstance(spec, dict) and key in spec:
+                _text(spec[key], f"{path}: [[registry]] {key}")
         if spec.get("name") in RESERVED_NAMES:
             reserved = ", ".join(sorted(RESERVED_NAMES))
             raise ConfigError(
@@ -1925,6 +1932,10 @@ def _promise(entry: Any, path: Path) -> Promise:
         f"{path}: promise {entry.get('path') or entry.get('what') or entry!r}",
         absorbs=True,
     )
+    # Before anything quotes them: `what = 5` loaded as the text "5".
+    for key in ("path", "what", "note", "by"):
+        if key in entry:
+            _text(entry[key], f"{path}: promise {key}")
     if bool(entry.get("path")) == bool(entry.get("what")):
         raise ConfigError(
             f"{path}: promise {entry!r} needs exactly one of `path` (a file the "
@@ -1949,10 +1960,10 @@ def _promise(entry: Any, path: Path) -> Promise:
     try:
         return Promise(
             until=until,
-            path=str(entry["path"]) if entry.get("path") else None,
-            what=str(entry["what"]) if entry.get("what") else None,
-            note=str(entry.get("note", "")),
-            by=str(entry.get("by", "")),
+            path=entry.get("path") or None,
+            what=entry.get("what") or None,
+            note=entry.get("note", ""),
+            by=entry.get("by", ""),
         )
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
@@ -2057,9 +2068,9 @@ def _build_gates(declarations: list[dict[str, Any]], path: Path) -> tuple[Gate, 
             raise ConfigError(f"{path}: [[gate]] {index} is missing 'command'")
         built.append(
             Gate(
-                command=str(command),
+                command=_text(command, f"{path}: [[gate]] {index} command"),
                 where=_strings(spec.get("where", ()), f"{path}: [[gate]] {index} where"),
-                note=str(spec.get("note", "")),
+                note=_text(spec.get("note", ""), f"{path}: [[gate]] {index} note"),
             )
         )
     return tuple(built)
@@ -2097,6 +2108,20 @@ def _strings(value: Any, what: str) -> tuple[str, ...]:
     """:func:`kinemata.contract.strings`, refused as a config error."""
     try:
         return strings(value, what)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _text(value: Any, what: str) -> str:
+    """:func:`kinemata.contract.string`, refused as a config error.
+
+    The general configuration read its text keys with ``str()``, so a gate
+    ``command = ["echo", "hi"]`` loaded as the text ``['echo', 'hi']`` and a
+    registry ``name = 7`` as ``"7"`` -- a declaration nobody wrote, reported as
+    configured. The supporting sources were fixed for this first.
+    """
+    try:
+        return string(value, what)
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
 
@@ -2509,7 +2534,7 @@ def _build_counts(
                 "one names the oracle inline, the other names a declared one."
             )
         if spec.get("run"):
-            name = str(spec["run"])
+            name = _text(spec["run"], f"{path}: [[count]] {index} run")
             if name not in known:
                 raise ConfigError(
                     f"{path}: [[count]] {index} runs {name!r}, which no "
@@ -2527,7 +2552,7 @@ def _build_counts(
                 f"{path}: [[count]] {index} is missing {', '.join(missing)}"
             )
         argv += _argv(spec.get("args"), f"{path}: [[count]] {index}", "args")
-        occurrence = str(spec.get("occurrence", EVERY))
+        occurrence = _text(spec.get("occurrence", EVERY), f"{path}: [[count]] {index} occurrence")
         if occurrence not in OCCURRENCES:
             # Named rather than defaulted, on the rule the unknown `strip`
             # transform follows: a misspelling that fell back to "every" would
@@ -2538,11 +2563,11 @@ def _build_counts(
             )
         built.append(
             Counted(
-                pattern=str(spec["pattern"]),
+                pattern=_text(spec["pattern"], f"{path}: [[count]] {index} pattern"),
                 command=argv,
-                extract=str(spec["extract"]),
-                label=str(spec.get("label", "count")),
-                directory=str(spec.get("directory", ".")),
+                extract=_text(spec["extract"], f"{path}: [[count]] {index} extract"),
+                label=_text(spec.get("label", "count"), f"{path}: [[count]] {index} label"),
+                directory=_text(spec.get("directory", "."), f"{path}: [[count]] {index} directory"),
                 occurrence=occurrence,
             )
         )
@@ -2574,7 +2599,7 @@ def _build_parities(
                 "one names the oracle inline, the other names a declared one."
             )
         if spec.get("run"):
-            name = str(spec["run"])
+            name = _text(spec["run"], f"{path}: [[parity]] {index} run")
             if name not in known:
                 raise ConfigError(
                     f"{path}: [[parity]] {index} runs {name!r}, which no "
@@ -2591,7 +2616,7 @@ def _build_parities(
             raise ConfigError(
                 f"{path}: [[parity]] {index} is missing {', '.join(missing)}"
             )
-        target = str(spec["registry"])
+        target = _text(spec["registry"], f"{path}: [[parity]] {index} registry")
         if target not in registries:
             raise ConfigError(
                 f"{path}: [[parity]] {index} names registry {target!r}, which "
@@ -2614,7 +2639,7 @@ def _build_parities(
         value_field = _field_spelling(
             spec.get("field"), f"{path}: [[parity]] {index}"
         )
-        authority = str(spec.get("authority", ""))
+        authority = _text(spec.get("authority", ""), f"{path}: [[parity]] {index} authority")
         if authority and authority not in AUTHORITIES:
             raise ConfigError(
                 f"{path}: [[parity]] {index} declares authority {authority!r}; "
@@ -2633,7 +2658,7 @@ def _build_parities(
                 "authoritative side is a finding nobody can act on."
             )
 
-        relation = str(spec.get("relation", "equal"))
+        relation = _text(spec.get("relation", "equal"), f"{path}: [[parity]] {index} relation")
         if relation not in RELATIONS:
             raise ConfigError(
                 f"{path}: [[parity]] {index} declares relation {relation!r}; "
@@ -2678,7 +2703,7 @@ def _build_parities(
                 "claim, or drop the key."
             )
 
-        fmt = str(spec.get("format", "text"))
+        fmt = _text(spec.get("format", "text"), f"{path}: [[parity]] {index} format")
         if fmt not in FORMATS:
             raise ConfigError(
                 f"{path}: [[parity]] {index} declares format {fmt!r}; it must be "
@@ -2704,8 +2729,10 @@ def _build_parities(
             Oracle(
                 registry=target,
                 command=argv,
-                extract=str(spec["extract"]),
-                directory=str(spec.get("directory", ".")),
+                extract=_text(spec["extract"], f"{path}: [[parity]] {index} extract"),
+                directory=_text(
+                    spec.get("directory", "."), f"{path}: [[parity]] {index} directory"
+                ),
                 field=value_field,
                 authority=authority,
                 translate=_build_translation(spec.get("translate"), path, index),
@@ -2747,9 +2774,11 @@ def _build_funnels(
             raise ConfigError(
                 f"{path}: [[interpose]] {index} is missing {', '.join(missing)}"
             )
-        target = str(spec["target"])
+        target = _text(spec["target"], f"{path}: [[interpose]] {index} target")
         for key in ("target", "identify"):
-            module, _, attribute = str(spec[key]).partition(":")
+            module, _, attribute = _text(
+                spec[key], f"{path}: [[interpose]] {index} {key}"
+            ).partition(":")
             if not module.strip() or not attribute.strip():
                 raise ConfigError(
                     f"{path}: [[interpose]] {index} names {spec[key]!r} as {key}, "
@@ -2767,7 +2796,7 @@ def _build_funnels(
                 "per callable."
             )
         watched[target] = index
-        name = str(spec["registry"])
+        name = _text(spec["registry"], f"{path}: [[interpose]] {index} registry")
         if name not in registries:
             raise ConfigError(
                 f"{path}: [[interpose]] {index} names registry {name!r}, which "
@@ -2778,8 +2807,8 @@ def _build_funnels(
             Funnel(
                 registry=name,
                 target=target,
-                identify=str(spec["identify"]),
-                record=str(spec.get("record", "")),
+                identify=spec["identify"],
+                record=_text(spec.get("record", ""), f"{path}: [[interpose]] {index} record"),
             )
         )
     return tuple(built)
@@ -2858,7 +2887,7 @@ def _shape_condition(
     spelling = spelled[0]
     claim = SHAPE_CLAIMS[spelling]
     if spelling == "holds":
-        target = str(spec["holds"])
+        target = _text(spec["holds"], f"{where} holds")
         module, _, attribute = target.partition(":")
         if not module.strip() or not attribute.strip():
             raise ConfigError(
@@ -2893,13 +2922,15 @@ def _shape_condition(
     if spelling == "choices":
         # Refused when it is not a list, but its items keep their type: a
         # declared `choices = [1, 2]` compares integers, and text would not.
-        _strings(argument, f"{where} choices")
-        argument = tuple(argument)
+        try:
+            argument = sequence(argument, f"{where} choices")
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
     if spelling == "keys_of":
         # The two entry ids ride in the same two slots every other operator
         # uses, so `shape` needs no third field: `keys_of` names the entry whose
         # keys are read and `are` names the one whose values they must be.
-        field_name, argument = str(spec["keys_of"]), spec["are"]
+        field_name, argument = _text(spec["keys_of"], f"{where} keys_of"), spec["are"]
     elif spelling == "exhausts":
         field_name, argument = _field_spelling(spec["field"], where), spec["exhausts"]
 
@@ -2946,7 +2977,7 @@ def _build_probes(
         if missing:
             raise ConfigError(f"{where} is missing {', '.join(missing)}")
 
-        name = str(spec["name"]).strip()
+        name = _text(spec["name"], f"{where} name").strip()
         if name in claimed:
             raise ConfigError(
                 f"{where} is named {name!r}, which [[probe]] {claimed[name]} "
@@ -2956,14 +2987,14 @@ def _build_probes(
         claimed[name] = index
 
         for key in ("target", "cases"):
-            module, _, attribute = str(spec[key]).partition(":")
+            module, _, attribute = _text(spec[key], f"{where} {key}").partition(":")
             if not module.strip() or not attribute.strip():
                 raise ConfigError(
                     f"{where} names {spec[key]!r} as {key}, which is not a "
                     f"target. Write {FUNNEL_FORM}."
                 )
 
-        mode = str(spec.get("outcome", "")).strip()
+        mode = _text(spec.get("outcome", ""), f"{where} outcome").strip()
         if mode not in OUTCOME_MODES:
             raise ConfigError(
                 f"{where} declares outcome {mode or '(nothing)'!r}, which is "
@@ -2990,8 +3021,8 @@ def _build_probes(
                 "reads. Nothing here would use it."
             )
 
-        refusal = str(spec.get("refusal", "")).strip()
-        accepted = str(spec.get("accepted", "")).strip()
+        refusal = _text(spec.get("refusal", ""), f"{where} refusal").strip()
+        accepted = _text(spec.get("accepted", ""), f"{where} accepted").strip()
         exact = _flag(spec, "exact", where)
         if exact and mode != "raises":
             raise ConfigError(
@@ -3018,8 +3049,8 @@ def _build_probes(
         built.append(
             Probe(
                 name=name,
-                target=str(spec["target"]).strip(),
-                cases=str(spec["cases"]).strip(),
+                target=spec["target"].strip(),
+                cases=_text(spec["cases"], f"{where} cases").strip(),
                 outcome=Outcome(
                     mode=mode, refusal=refusal, accepted=accepted, exact=exact
                 ),
@@ -3129,7 +3160,7 @@ def _build_shapes(
     claimed: dict[str, int] = {}
     for index, spec in enumerate(declarations):
         _reject_unknown(spec, SHAPE_KEYS, f"{path}: [[shape]] {index}", absorbs=True)
-        name = str(spec.get("registry", ""))
+        name = _text(spec.get("registry", ""), f"{path}: [[shape]] {index} registry")
         if not name:
             raise ConfigError(f"{path}: [[shape]] {index} is missing registry")
         if name not in registries:
@@ -3163,7 +3194,7 @@ def _build_shapes(
             _reject_unknown(
                 raw_rule, RULE_KEYS | frozenset(SHAPE_CLAIMS), where, absorbs=True
             )
-            rule_name = str(raw_rule.get("name", "")).strip()
+            rule_name = _text(raw_rule.get("name", ""), f"{where} name").strip()
             if not rule_name:
                 raise ConfigError(
                     f"{where} is missing name. Every rule carries one: a reader "
@@ -3329,12 +3360,14 @@ def _build_translation(
                 f"{where} declares a 'pattern' with no 'replacement'. Say what "
                 'the pattern becomes, even if that is "".'
             )
+        pattern = _text(pattern, f"{where} pattern")
         try:
-            re.compile(str(pattern))
+            re.compile(pattern)
         except re.error as error:
             raise ConfigError(f"{where} has an unusable pattern ({error})") from error
         return Translation(
-            pattern=str(pattern), replacement=str(declared["replacement"])
+            pattern=pattern,
+            replacement=_text(declared["replacement"], f"{where} replacement"),
         )
     raise ConfigError(
         f"{where} declares neither 'map' nor 'pattern', so it says nothing "

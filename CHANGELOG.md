@@ -50,7 +50,11 @@ What an existing config sees on upgrading:
   any supporting-source text field that is not a string — a spelling or its replacement, a
   bibliography entry's `key`, `target`, `note` or `repository`, a type's meaning, a resource's
   `path` or `note`. Rewrite a date as `YYYY-MM-DD`; an empty `confirmed` string is still absent.
-  A word list's source file that holds `words` beside another top-level key now refuses too.
+  The general configuration follows the same rule: a text key that is not a string — a registry's
+  `name` or `kind`, a gate's `command` or `note`, a promise's `path`, `what`, `note` or `by`, a
+  count's, parity's, interpose's, shape's or probe's text keys — and a list item that is not a
+  string (`suffixes = [1]`, `where = [["ci"]]`). `[[shape]] choices` keeps its items' types. A
+  word list's source file that holds `words` beside another top-level key now refuses too.
 - **New baselines are literal Yapyon at `.config/kinemata/baseline.yap` [0TS69ZV-Pa], format v2.**
   Legacy JSON remains readable without migration or date changes, but writers refuse it with an explicit
   verified conversion path. Conversion retains finding identities/counts, coverage and population
@@ -114,6 +118,11 @@ What an existing config sees on upgrading:
   and `--until` no longer accept an integer such as `20261201` or Python's basic and week ISO forms.
   A TOML date-time `until` is refused at load: under `claims` a promise carrying one crashed with
   a `TypeError`, and a ratchet carrying one was written into an artifact its own reader refused.
+- **General-configuration text keys and list items are refused when they are not strings.**
+  They were read with `str()`, so a gate `command = ["echo", "hi"]` loaded as the text
+  `['echo', 'hi']`, a registry `name = 7` as `"7"` and a promise `what = 5` as `"5"`; a list
+  registry `name` crashed loading with a `TypeError`. `[[shape]] choices` is the one list whose
+  items keep their declared type.
 - **A word list's source file refuses a key beside `words`.** It was silently ignored in both
   formats. Pairs written at the top level, with no `words` table, still load.
 - **`confirm --write` rewrites a native TOML `confirmed = 2020-01-01` in a legacy resource list.**
