@@ -919,7 +919,7 @@ PARITY_KEYS = frozenset(
     }
 )
 SHAPE_KEYS = frozenset({"registry", "rule"})
-INTERPOSE_KEYS = frozenset({"registry", "target", "identify", "record"})
+INTERPOSE_KEYS = frozenset({"registry", "target", "identify", "record", "finalize"})
 #: What a ``[[probe]]`` may declare. ``refusal`` and ``accepted`` belong to one
 #: outcome mode each and are refused under the other, so the table is checked
 #: twice: once for a key that means nothing anywhere, once for one that means
@@ -2775,7 +2775,9 @@ def _build_funnels(
                 f"{path}: [[interpose]] {index} is missing {', '.join(missing)}"
             )
         target = _text(spec["target"], f"{path}: [[interpose]] {index} target")
-        for key in ("target", "identify"):
+        for key in ("target", "identify", "finalize"):
+            if key == "finalize" and key not in spec:
+                continue
             module, _, attribute = _text(
                 spec[key], f"{path}: [[interpose]] {index} {key}"
             ).partition(":")
@@ -2809,6 +2811,7 @@ def _build_funnels(
                 target=target,
                 identify=spec["identify"],
                 record=_text(spec.get("record", ""), f"{path}: [[interpose]] {index} record"),
+                finalize=spec.get("finalize", ""),
             )
         )
     return tuple(built)

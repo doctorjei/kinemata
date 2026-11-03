@@ -80,6 +80,11 @@ class Crossing:
 #: union member, forced by a real row rather than by symmetry.
 Identifier = str | None | Callable[[], "str | None"]
 
+#: A session-end relabel: every identifier the funnel saw, to the ones that
+#: change. A string relabels, ``None`` drops the row as carrying no identifier,
+#: and an identifier left out of the answer stays as it is.
+Relabel = Callable[[frozenset[str]], Mapping[str, "str | None"]]
+
 
 @dataclass(frozen=True)
 class Funnel:
@@ -93,6 +98,8 @@ class Funnel:
     #: with one process**; declared, because the file is the only thing that
     #: survives one.
     record: str = ""
+    #: A session-end relabel, empty when there is none. See :meth:`Census.finalize`.
+    finalize: str = ""
 
 
 @dataclass
@@ -192,6 +199,7 @@ class Census:
         funnel: Funnel,
         registry: Registry,
         identify: Callable[[Crossing], Identifier],
+        relabel: Relabel | None = None,
     ) -> None:
         # **No seam for the site**, though there was one and nothing could
         # reach it: `pytest_plugin` is the only constructor a project's config
@@ -203,6 +211,7 @@ class Census:
         self.funnel = funnel
         self.registry = registry
         self.identify = identify
+        self.relabel = relabel
         self._owner: Any = None
         self._name = ""
         self._original: Any = None
@@ -210,6 +219,9 @@ class Census:
         self.crossings = 0
         self._pending: dict[tuple[Any, str], list[Any]] = {}
         self._rows: dict[str, Observation] = {}
+        #: What ``identify`` returned for each row, where :meth:`finalize`
+        #: relabeled or merged it -- the names a test's marker uses.
+        self._sources: dict[str, frozenset[str]] = {}
         self._armed: frozenset[str] = frozenset()
         self._used: set[str] = set()
         self._errors: list[str] = []
@@ -344,6 +356,73 @@ class Census:
 
     # -- the end of a run -----------------------------------------------------
 
+    def finalize(self) -> None:
+        """Relabel the session's rows once, with everything written in view.
+
+        **For a judgement that depends on the whole session**, which a per-test
+        :meth:`drain` cannot make without depending on test order. The adopting
+        project's container rule is the case: a written path is structure rather
+        than a key when anything under it was written *anywhere in the run*, so
+        test 1's write of ``a.b`` is only labeled correctly once test 40's
+        ``a.b.c`` has happened. They decide once at session end for that reason,
+        and so does this. The rule itself stays theirs, like ``identify``.
+
+        Rows relabeled onto one identifier merge: counts add, ``excused`` folds
+        with ``and`` as it does across drains, the first site is kept, and
+        ``declared`` is asked again for every identifier that changed. Markers
+        still name what ``identify`` returned, so a merged row keeps those names
+        for the stale-marker accounting.
+
+        **A relabel that raises or answers malformed relabels nothing** and is a
+        collector error, which fails the run: half-applied, it would judge some
+        rows under the session's rule and the rest without it.
+        """
+        if self.relabel is None or not self._rows:
+            return
+        seen = frozenset(self._rows)
+        try:
+            answer = self.relabel(seen)
+            if not isinstance(answer, Mapping):
+                raise TypeError(
+                    f"finalize answered {type(answer).__name__}, not a mapping of "
+                    "identifier to identifier"
+                )
+            for old, new in answer.items():
+                if old not in seen:
+                    raise ValueError(
+                        f"finalize relabeled {old!r}, which this funnel never saw"
+                    )
+                if new is not None and not isinstance(new, str):
+                    raise TypeError(
+                        f"finalize relabeled {old!r} as {new!r}: an identifier is "
+                        "text, or None to drop it"
+                    )
+        except Exception as exc:
+            self._note(exc)
+            return
+        rows: dict[str, Observation] = {}
+        sources: dict[str, frozenset[str]] = {}
+        for identifier, row in self._rows.items():
+            new = answer.get(identifier, identifier)
+            if new is None:
+                continue
+            origin = self._sources.get(identifier, frozenset({identifier}))
+            merged = rows.get(new)
+            if merged is None:
+                rows[new] = Observation(
+                    identifier=new,
+                    site=row.site,
+                    count=row.count,
+                    declared=row.declared if new == identifier else self._declared(new),
+                    excused=row.excused,
+                )
+                sources[new] = origin
+                continue
+            merged.count += row.count
+            merged.excused = merged.excused and row.excused
+            sources[new] = sources[new] | origin
+        self._rows, self._sources = rows, sources
+
     def watch(self) -> Watch:
         """What this funnel saw. Call after the last :meth:`drain`."""
         for row in self._rows.values():
@@ -352,7 +431,9 @@ class Census:
                 # verdict. One naming a path that is declared, or that the test
                 # stopped writing, changed nothing -- and saying so is the whole
                 # point of the check.
-                self._used.add(row.identifier)
+                self._used.update(
+                    self._sources.get(row.identifier, {row.identifier})
+                )
         return Watch(
             registry=self.funnel.registry,
             target=self.funnel.target,

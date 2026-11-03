@@ -612,10 +612,12 @@ def test_a_set_level_judgement_within_one_test_is_already_expressible(module):
 
 
 def test_the_same_two_writes_in_two_tests_are_judged_by_order(module):
-    """🛑 The hazard, and the reason the cross-test version is not offered.
+    """🛑 The hazard, and the reason the cross-test version is not offered *at drain*.
 
     A drain ends each test, so a deferred answer resolves against the crossings
-    seen *so far*. A project whose accumulator outlives a test therefore gets a
+    seen *so far*. ``finalize`` is where the cross-test version lives instead --
+    see ``test_finalize_judges_the_same_writes_the_same_in_either_order``.
+    A project whose accumulator outlives a test therefore gets a
     verdict that depends on which test ran first -- and, under one pytest
     process per file, on which file the writes landed in. The same two writes,
     both orders, different answers.
@@ -636,6 +638,149 @@ def test_the_same_two_writes_in_two_tests_are_judged_by_order(module):
     assert parent_first == {"app.container", "app.container.leaf"}
     assert child_first == {"app.container.leaf"}
     assert parent_first != child_first
+
+
+# -- finalize: one relabel over the whole session -----------------------------
+
+
+def structure(seen):
+    """The adopting project's union rule: a path with anything under it is structure."""
+    return {
+        key: f"{key}.*"
+        for key in seen
+        if any(other.startswith(f"{key}.") for other in seen)
+    }
+
+
+def finalized(module, *declared, relabel, writes, armed=()):
+    watcher = census(module, *declared)
+    watcher.relabel = relabel
+    store = Store()
+    for key in writes:
+        if key in armed:
+            watcher.arm({key})
+        store.set(key, 1)
+        watcher.drain()          # each write is its own test
+        watcher.arm(())
+    watcher.uninstall()
+    watcher.finalize()
+    return watcher
+
+
+def test_finalize_judges_the_same_writes_the_same_in_either_order(module):
+    """The union rule, decided once with the whole session in view."""
+    def verdicts(first, second):
+        watcher = finalized(
+            module, "app.container.*", relabel=structure, writes=(first, second)
+        )
+        return {row.identifier: row.declared for row in watcher.watch().observations}
+
+    parent_first = verdicts("app.container", "app.container.leaf")
+    child_first = verdicts("app.container.leaf", "app.container")
+    assert parent_first == child_first == {
+        "app.container.*": True,
+        "app.container.leaf": False,
+    }
+
+
+def test_finalize_can_drop_a_row_and_leaves_unnamed_rows_alone(module):
+    watcher = finalized(
+        module, "app.name",
+        relabel=lambda seen: {"app.scratch": None},
+        writes=("app.name", "app.scratch", "app.other"),
+    )
+    rows = {row.identifier for row in watcher.watch().observations}
+    assert rows == {"app.name", "app.other"}
+
+
+def test_rows_relabeled_onto_one_identifier_merge(module):
+    watcher = finalized(
+        module,
+        relabel=lambda seen: {"app.a": "app.both", "app.b": "app.both"},
+        writes=("app.a", "app.b", "app.b"),
+    )
+    (row,) = watcher.watch().observations
+    assert (row.identifier, row.count, row.declared) == ("app.both", 3, False)
+
+
+def test_a_merge_stays_a_finding_unless_every_source_was_excused(module):
+    watcher = finalized(
+        module,
+        relabel=lambda seen: {"app.a": "app.both", "app.b": "app.both"},
+        writes=("app.a", "app.b"),
+        armed=("app.a",),
+    )
+    (row,) = watcher.watch().observations
+    assert row.finding
+
+
+def test_a_marker_naming_what_identify_returned_still_counts_as_used(module):
+    """Markers name pre-finalize identifiers; a relabeled row keeps them."""
+    watcher = finalized(
+        module,
+        relabel=lambda seen: {"app.a": "app.renamed"},
+        writes=("app.a",),
+        armed=("app.a",),
+    )
+    watch = watcher.watch()
+    assert not watch.findings
+    assert watcher.exercised == {"app.a"}
+
+
+@pytest.mark.parametrize("answer, fault", [
+    (["app.a"], "not a mapping"),
+    ({"app.never": "x"}, "never saw"),
+    ({"app.a": 3}, "is text, or None"),
+])
+def test_a_malformed_relabel_is_a_fault_and_relabels_nothing(module, answer, fault):
+    watcher = finalized(module, relabel=lambda seen: answer, writes=("app.a",))
+    watch = watcher.watch()
+    assert watch.failed and any(fault in line for line in watch.errors)
+    assert {row.identifier for row in watch.observations} == {"app.a"}
+
+
+def test_a_relabel_that_raises_is_a_fault(module):
+    def broken(seen):
+        raise RuntimeError("no model")
+
+    watch = finalized(module, relabel=broken, writes=("app.a",)).watch()
+    assert watch.failed and any("no model" in line for line in watch.errors)
+
+
+def test_a_finalize_target_is_shape_checked_at_load(tmp_path):
+    with pytest.raises(ConfigError, match="finalize"):
+        load(write_config(tmp_path, GOOD + 'finalize = "nocolon"\n'))
+    settings = load(write_config(tmp_path, GOOD + 'finalize = "projectmod:structure"\n'))
+    assert settings.funnels[0].finalize == "projectmod:structure"
+
+
+def test_finalize_decides_a_union_across_tests_in_a_real_session(pytester):
+    """The parent is written in the first test and its child in a later one."""
+    make_project(pytester, """
+        import projectmod
+
+        def test_parent():
+            projectmod.Store().set("app.box", 1)
+
+        def test_child():
+            projectmod.Store().set("app.box.name", 1)
+    """)
+    module = (pytester.path / "projectmod.py")
+    module.write_text(module.read_text().replace(
+        'DECLARED = ("app.name",)', 'DECLARED = ("app.box.*", "app.box.name")'
+    ) + textwrap.dedent("""
+        def structure(seen):
+            return {k: k + ".*" for k in seen if any(o.startswith(k + ".") for o in seen)}
+    """))
+    config = pytester.path / "kinemata.toml"
+    unfinalized = config.read_text()
+    result = pytester.runpytest_subprocess()
+    result.stdout.fnmatch_lines(["*app.box: written, declared by nothing*"])
+    assert result.ret == 1
+
+    config.write_text(unfinalized + 'finalize = "projectmod:structure"\n')
+    result = pytester.runpytest_subprocess()
+    assert result.ret == 0, result.stdout.str()
 
 
 # -- the durable record -------------------------------------------------------

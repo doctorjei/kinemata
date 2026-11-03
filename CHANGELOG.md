@@ -13,6 +13,11 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 **New**
 
+- **`[[interpose]] finalize` relabels a session's identifiers once, at session end.** It names a
+  function given every identifier the funnel saw, answering the ones that change (or `None` to
+  drop one); relabeled rows are judged again and merged where they meet. It is for a rule that
+  needs the whole run in view — a path is structure when anything under it was written in any
+  test — which a per-test drain could only decide in a way that depended on test order.
 - **A spelling list can flag a word with no replacement.** `basically: ""` reports every use of
   the word under its own name. An empty replacement used to load as an entry named `""`, so every
   such word was reported as one unlabeled group. A word cannot be both flagged and another

@@ -79,7 +79,14 @@ def _install(config_path: Path) -> None:
         except Exception as exc:
             _errors.append(f"{funnel.target}: identify {funnel.identify!r}: {exc}")
             continue
-        census = Census(funnel, registry, identify)
+        relabel = None
+        if funnel.finalize:
+            try:
+                relabel = resolve(funnel.finalize).value
+            except Exception as exc:
+                _errors.append(f"{funnel.target}: finalize {funnel.finalize!r}: {exc}")
+                continue
+        census = Census(funnel, registry, identify, relabel)
         census.install()
         _censuses.append(census)
 
@@ -175,6 +182,9 @@ def _finish() -> Session:
     for census in _censuses:
         census.drain()
         census.uninstall()
+        # After the unpatch: the relabel is the project's own code, and the
+        # class is put back before anything of theirs runs at the end.
+        census.finalize()
         watch = census.watch()
         watches.append(watch)
         declared_records.append((census.funnel.record, watch))
