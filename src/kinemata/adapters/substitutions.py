@@ -73,7 +73,12 @@ BOUNDARIES = {"prose": bounded, "identifier": identified}
 class Substitutions(BaseRegistry):
     """Entries drawn from a ``{forbidden: preferred}`` mapping.
 
-    :param words: what must not appear, and what to write instead.
+    :param words: what must not appear, and what to write instead. An empty
+        replacement **flags** the word with nothing to suggest -- filler such
+        as ``basically: ""``. A flagged entry is identified by the word itself:
+        identified by its empty replacement, every flagged word shared the id
+        ``""`` and was reported as one unlabeled group, so a finding could not
+        say which word it found.
     :param case_sensitive: off by default, because a sentence-initial
         ``Behaviour`` is the same violation as ``behaviour``. Turn it on for
         identifiers, where case carries meaning.
@@ -134,16 +139,32 @@ class Substitutions(BaseRegistry):
             pattern = BOUNDARIES[boundary](forbidden)
             if not case_sensitive:
                 pattern = f"(?i){pattern}"
+            flagged = preferred == ""
             self._entries.append(
                 Entry(
-                    id=preferred,
+                    id=forbidden if flagged else preferred,
                     antipatterns=(pattern,),
-                    extra={"instead_of": forbidden},
+                    extra={"instead_of": forbidden, "flagged": flagged},
                 )
+            )
+        # A flagged word's id is the word, so it can collide with a replacement
+        # someone else is told to write -- `colour: "color"` beside `color: ""`
+        # says both "write this" and "never write this", and the two would be
+        # reported as one entry.
+        told = {e.id for e in self._entries if not e.extra["flagged"]}
+        clash = sorted(
+            e.id for e in self._entries if e.extra["flagged"] and e.id in told
+        )
+        if clash:
+            raise ValueError(
+                f"{', '.join(map(repr, clash))} is flagged and is also the "
+                "replacement for another spelling; it cannot be both"
             )
 
     def entries(self) -> Iterable[Entry]:
         return list(self._entries)
 
     def line(self, entry: Entry) -> str:
+        if entry.extra.get("flagged"):
+            return f"{entry.id}  flagged, no replacement"
         return f"{entry.id}  not {entry.extra['instead_of']}"

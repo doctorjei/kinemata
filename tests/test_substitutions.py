@@ -185,3 +185,24 @@ def test_a_spelling_holding_a_regex_metacharacter_still_matches(tmp_path):
     found = scan(Substitutions({"a|b": "c"}, boundary="identifier"),
                  tmp_path, suffixes=[".md"])
     assert [hit.entry_id for hit in found] == ["c"]
+
+
+def test_an_empty_replacement_flags_the_word_under_its_own_id(tmp_path):
+    """Each flagged word is its own finding; they used to share the id ``""``."""
+    write(tmp_path, "doc.md", "Basically, it is very fine.\n")
+    registry = Substitutions({"basically": "", "very": ""})
+    found = sorted(site.entry_id for site in scan(registry, tmp_path, suffixes=(".md",)))
+    assert found == ["basically", "very"]
+    lines = sorted(registry.line(entry) for entry in registry.entries())
+    assert lines == ["basically  flagged, no replacement", "very  flagged, no replacement"]
+
+
+def test_a_replacement_still_reads_as_one(tmp_path):
+    registry = Substitutions({"behaviour": "behavior", "basically": ""})
+    lines = sorted(registry.line(entry) for entry in registry.entries())
+    assert lines == ["basically  flagged, no replacement", "behavior  not behaviour"]
+
+
+def test_a_word_cannot_be_both_flagged_and_a_replacement():
+    with pytest.raises(ValueError, match="cannot be both"):
+        Substitutions({"colour": "color", "color": ""})

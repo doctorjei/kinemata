@@ -13,6 +13,10 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 **New**
 
+- **A spelling list can flag a word with no replacement.** `basically: ""` reports every use of
+  the word under its own name. An empty replacement used to load as an entry named `""`, so every
+  such word was reported as one unlabeled group. A word cannot be both flagged and another
+  spelling's replacement.
 - **Baseline decisions have independently renewable scope dates.** A narrowed recording can
   change only its selected `until`, signature, note, records and locks, including deliberately
   renewing an expired selected scope. Unscanned decisions retain their original metadata and

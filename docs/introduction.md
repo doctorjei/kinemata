@@ -104,7 +104,9 @@ raise a configuration error naming the source file. References to `.yap` files
 are also recognized by the default claims and citation-provenance readers, just
 like TOML references; no project-specific suffix extension is needed.
 
-A spelling source contains a `words` mapping of forbidden to preferred spellings;
+A spelling source contains a `words` mapping of forbidden to preferred spellings,
+where an empty preferred spelling (`basically: ""`) flags the word with nothing to
+suggest;
 a bare mapping of pairs is also supported, as it is in legacy TOML. A key beside
 `words` is refused rather than ignored. A bibliography
 contains an `entry` list of mappings with `key`, `target`, `note`, and the optional
