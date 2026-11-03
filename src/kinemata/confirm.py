@@ -763,8 +763,13 @@ def dating(
 #: 2026-09-14**, when the first real ``--write`` over this file corrupted it.
 #: The test that covered this asserted the newline *before* the rewritten line
 #: and never that the result still parsed, which is why nothing said so.
+#: Quoted, or a native TOML date -- which the loader accepts, so a writer that
+#: matched only the quoted form refused it with advice ("run the check again")
+#: no rerun could satisfy. The quote, or its absence, is kept on rewrite.
 _CONFIRMED_LINE = re.compile(
-    r'^(?P<before>\s*confirmed\s*=\s*")(?P<date>[^"]*)(?P<after>".*)\Z',
+    r'^(?P<before>\s*confirmed\s*=\s*)'
+    r'(?:"(?P<date>[^"]*)"|(?P<native>[0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9]|[T ][0-9]))'
+    r'(?P<after>.*)\Z',
     re.DOTALL,
 )
 _PATH_LINE = re.compile(r'^(?P<indent>\s*)path\s*=\s*"(?P<path>[^"]*)"')
@@ -863,15 +868,15 @@ def _toml_redated(listing: Listing, text: str) -> str:
             written = _CONFIRMED_LINE.match(lines[number])
             if written is None:
                 continue
-            if written.group("date") != dating.old:
+            quoted = written.group("native") is None
+            if (written.group("date") if quoted else written.group("native")) != dating.old:
                 raise ConfirmError(
                     f"{source}:{number + 1} no longer reads the way it did when "
                     f"this run examined it ({dating.path}). Nothing was written "
                     "to it. Run the check again."
                 )
-            lines[number] = (
-                written.group("before") + dating.new + written.group("after")
-            )
+            spelled = f'"{dating.new}"' if quoted else dating.new
+            lines[number] = written.group("before") + spelled + written.group("after")
             break
         else:
             if dating.old:

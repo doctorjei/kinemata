@@ -113,6 +113,9 @@ What an existing config sees on upgrading:
   and `--until` no longer accept an integer such as `20261201` or Python's basic and week ISO forms.
   A TOML date-time `until` is refused at load: under `claims` a promise carrying one crashed with
   a `TypeError`, and a ratchet carrying one was written into an artifact its own reader refused.
+- **`confirm --write` rewrites a native TOML `confirmed = 2020-01-01` in a legacy resource list.**
+  The loader accepted it, but the writer matched only the quoted form and exited 2 advising a
+  rerun that could not help. The date stays unquoted when rewritten.
 - **Yapyon paths are recognized by the default claims and provenance readers.** Renaming a source
   from TOML no longer hides a broken reference or drops its citation-provenance requirement.
 - **Resource confirmation refuses an old TOML date removed after planning.** A removed date is no

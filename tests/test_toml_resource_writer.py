@@ -75,3 +75,27 @@ def test_supported_legacy_edits_keep_comments_and_line_endings(
     assert source.read_bytes() == expected
     parsed = tomllib.loads(source.read_text())
     assert parsed["resource"] == [{"path": "README.md", "confirmed": DAY, "note": "front"}]
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a_native_toml_date_is_rewritten_and_stays_native(tmp_path, ending):
+    """The loader accepts ``confirmed = 2020-01-01``; the line editor matched
+    only the quoted form and refused it, advising a rerun that could not help."""
+    (tmp_path / "README.md").write_text("front page\n")
+    body = '[[resource]]\npath = "README.md"\nconfirmed = 2020-01-01 # kept\nnote = "front"\n'
+    source = tmp_path / "resources.toml"
+    source.write_bytes(body.replace("\n", ending).encode())
+    loaded = tomllib.loads(body)["resource"]
+    entries = declared(loaded, root=tmp_path, where=str(source))
+    listing = dating(entries, Verification(), source=source, when=NOW)
+    assert redate(listing) == 1
+    expected = body.replace("2020-01-01", DAY).replace("\n", ending).encode()
+    assert source.read_bytes() == expected
+    assert tomllib.loads(source.read_text())["resource"][0]["confirmed"].isoformat() == DAY
+
+
+def test_a_native_date_time_is_not_taken_for_a_date(tmp_path):
+    from kinemata.confirm import _CONFIRMED_LINE
+
+    for line in ("confirmed = 2020-01-01T10:00:00\n", "confirmed = 2020-01-01 10:00:00\n"):
+        assert _CONFIRMED_LINE.match(line) is None
