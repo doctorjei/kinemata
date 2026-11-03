@@ -73,6 +73,7 @@ from .adapters.bibliography import (
     INTERPRETED,
     Bibliography,
     confirmed_date,
+    declared_confirmed,
     undeclared_key,
 )
 from .bypass import _walk, git_ignored
@@ -1042,8 +1043,8 @@ def _yapyon_redated(listing: Listing, text: str) -> str:
         row, handle = records[index], tree[RESOURCE_TABLE][index]
         where = f"{listing.source}: {item.path}"
         try:
-            old = (confirmed_date(row["confirmed"], where).isoformat()
-                   if row.get("confirmed") else "")
+            recorded = declared_confirmed(row, where)
+            old = recorded.isoformat() if recorded is not None else ""
             new = confirmed_date(item.new, where).isoformat()
         except ValueError as exc:
             raise ConfirmError(f"{where}: {exc}; nothing was written") from exc

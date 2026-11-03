@@ -74,7 +74,7 @@ from .claims import CLAIMS_REGISTRY, Claim, ClaimsError, Verification, verify
 from .config import CONFIG_NAMES, ConfigError, Settings, config_directory, find_config, load
 from .confirm import ConfirmError, apply, dating, plan, redate
 from .context import measure
-from .contract import BaseRegistry, Entry, Registry, deferred_to, member
+from .contract import BaseRegistry, Entry, Registry, day, deferred_to, member
 from .coverage import Coverage, Covered, registry_source
 from .exclusion import audit, excluded, relative_paths
 from .gates import WORKFLOW_DIR, enforced, uncovered
@@ -2690,12 +2690,12 @@ def _record_until(args: argparse.Namespace) -> date:
             "an allowlist, and one that cannot lapse is a decision nobody "
             "revisits."
         )
-    try:
-        return date.fromisoformat(args.until)
-    except ValueError as exc:
+    until = day(args.until)
+    if until is None:
         raise BaselineError(
             f"--until {args.until!r} is not a date. Write it as YYYY-MM-DD."
-        ) from exc
+        )
+    return until
 
 
 def _locks_owned(args: argparse.Namespace) -> Callable[[str], bool]:

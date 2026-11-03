@@ -46,13 +46,17 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .adapters.bibliography import confirmed_date
+from .adapters.bibliography import declared_confirmed
+from .contract import string
 
 #: What an entry may say. Anything else is refused rather than ignored, for the
 #: reason a bibliography entry's keys are: ``confirm`` written for ``confirmed``
 #: would leave a document declared, never dated, and reported as though nobody
 #: had ever checked it -- a finding whose cause is a typo two files away.
 RESOURCE_KEYS = frozenset({"path", "note", "confirmed"})
+
+#: The entry fields that are text. ``confirmed`` is the one that is not.
+TEXT_KEYS = ("path", "note")
 
 #: The table a resource file declares its entries under.
 RESOURCE_TABLE = "resource"
@@ -105,17 +109,29 @@ def _entry(record: Any, index: int, where: str, root: Path,
             f"{place} is not a table. A resource declares `path` and `note`, "
             "and carries `confirmed` once a run has verified it."
         )
+    if any(not isinstance(key, str) for key in record):
+        # Before the unknown-key refusal, which sorts and joins them.
+        raise ResourceError(f"{place}: keys must be strings")
+    label = record["path"] if isinstance(record.get("path"), str) else "?"
     unknown = set(record) - RESOURCE_KEYS
     if unknown:
         raise ResourceError(
-            f"{place} ({record.get('path', '?')}) declares "
+            f"{place} ({label}) declares "
             f"{', '.join(sorted(unknown))}, which means nothing here "
             f"(known: {', '.join(sorted(RESOURCE_KEYS))})."
         )
+    # Refused rather than stringified, and before the truthiness test below:
+    # `str(1)` is a filename that can exist, so a number could pass as a path.
+    for field in TEXT_KEYS:
+        if field in record:
+            try:
+                string(record[field], f"{place} ({label}): {field}")
+            except ValueError as exc:
+                raise ResourceError(str(exc)) from exc
     missing = [field for field in ("path", "note") if not record.get(field)]
     if missing:
         raise ResourceError(
-            f"{place} ({record.get('path', '?')}) is missing "
+            f"{place} ({label}) is missing "
             f"{', '.join(missing)}. An entry needs the document it dates and a "
             "note saying why that document cannot carry the date itself."
         )
@@ -126,7 +142,7 @@ def _entry(record: Any, index: int, where: str, root: Path,
     # reads as coverage and provides none. `PurePosixPath` drops the leading `.`
     # component and leaves a dotted *name* alone, which a character strip would
     # not.
-    path = PurePosixPath(str(record["path"]).strip()).as_posix()
+    path = PurePosixPath(record["path"].strip()).as_posix()
     if path in seen:
         raise ResourceError(
             f"{place}: {path} is already declared as resource {seen[path]}. One "
@@ -141,19 +157,17 @@ def _entry(record: Any, index: int, where: str, root: Path,
         )
     seen[path] = index
 
-    confirmed = None
-    if record.get("confirmed"):
-        # Re-raised in this module's own vocabulary. The rule is the
-        # bibliography's and stays there -- one reading of what a `confirmed`
-        # field may say -- but a caller catching `ResourceError` around a
-        # resource file would otherwise see a bad date escape as something else
-        # entirely and refuse to load for a reason it could not name.
-        try:
-            confirmed = confirmed_date(record["confirmed"], place)
-        except ValueError as exc:
-            raise ResourceError(str(exc)) from exc
+    # Re-raised in this module's own vocabulary. The rule is the
+    # bibliography's and stays there -- one reading of what a `confirmed`
+    # field may say -- but a caller catching `ResourceError` around a
+    # resource file would otherwise see a bad date escape as something else
+    # entirely and refuse to load for a reason it could not name.
+    try:
+        confirmed = declared_confirmed(record, f"{place} ({path})")
+    except ValueError as exc:
+        raise ResourceError(str(exc)) from exc
 
-    return Resource(path=path, note=str(record["note"]), confirmed=confirmed)
+    return Resource(path=path, note=record["note"], confirmed=confirmed)
 
 
 def declared(

@@ -41,6 +41,15 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 What an existing config sees on upgrading:
 
+- **Some declarations that loaded before now refuse.** A date in the basic or week string form
+  (`"20261201"`, `"2026-W49-2"`) anywhere one is read: a source's or resource's `confirmed`, a
+  `[[promise]]` or `[boundary.ratchet]` `until`, a baseline scope's or ratchet artifact's `until`,
+  and `--until`. In a configuration or supporting source, also an integer (`20261201`) or a native
+  TOML date-time given as one of those dates. A Yapyon
+  `confirmed: None`, or any other falsy non-string `confirmed`, which used to read as undated. And
+  any supporting-source text field that is not a string — a spelling or its replacement, a
+  bibliography entry's `key`, `target`, `note` or `repository`, a type's meaning, a resource's
+  `path` or `note`. Rewrite a date as `YYYY-MM-DD`; an empty `confirmed` string is still absent.
 - **New baselines are literal Yapyon at `.config/kinemata/baseline.yap` [0TS69ZV-Pa], format v2.**
   Legacy JSON remains readable without migration or date changes, but writers refuse it with an explicit
   verified conversion path. Conversion retains finding identities/counts, coverage and population
@@ -92,6 +101,18 @@ What an existing config sees on upgrading:
   Shipping only the old anchor would have omitted the migrated policies.
 - **Malformed supporting-source shapes raise configuration errors naming their source.** A
   non-mapping word list, a non-list bibliography or unreadable UTF-8 no longer leaks a traceback.
+- **Supporting-source fields of the wrong type are refused instead of converted.** A spelling
+  replacement, a bibliography entry's text fields or type meanings, and a resource's `path` or
+  `note` must be strings in both formats; a nested replacement no longer becomes an entry's
+  identifier. `confirmed` must be a `YYYY-MM-DD` string or a native TOML date in both a
+  bibliography and a resource list: a falsy value is no longer dropped, an integer is no longer
+  read as a day, and a TOML date-time is refused rather than raising a `TypeError`. An empty
+  `confirmed` string still reads as absent.
+- **Every declared date reads one way: `YYYY-MM-DD` exactly, or a native TOML date.** A
+  `[[promise]]` or `[boundary.ratchet]` `until`, a baseline scope's or ratchet artifact's `until`,
+  and `--until` no longer accept an integer such as `20261201` or Python's basic and week ISO forms.
+  A TOML date-time `until` is refused at load: under `claims` a promise carrying one crashed with
+  a `TypeError`, and a ratchet carrying one was written into an artifact its own reader refused.
 - **Yapyon paths are recognized by the default claims and provenance readers.** Renaming a source
   from TOML no longer hides a broken reference or drops its citation-provenance requirement.
 - **Resource confirmation refuses an old TOML date removed after planning.** A removed date is no

@@ -18,6 +18,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from functools import cached_property
 from types import MethodType
 from typing import Any, Protocol, runtime_checkable
@@ -457,6 +458,53 @@ def strings(value: Any, what: str) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         raise ValueError(f"{what} is a list, not {type(value).__name__}: {value!r}")
     return tuple(str(item) for item in value)
+
+
+def string(value: Any, what: str) -> str:
+    """A declared text field, refused rather than stringified when it is not one.
+
+    The scalar twin of :func:`strings`, for the same reason. **Both source
+    formats produce more than strings** -- TOML integers, booleans, arrays,
+    tables and dates, Yapyon ``None``, lists and mappings -- and every supporting
+    source read its text fields with ``str()``, so a nested spelling replacement
+    became its own ``repr`` as an entry's identifier and a bibliography target of
+    ``["a"]`` resolved to the text ``['a']``. Which fields are text is the
+    caller's to say; this only refuses the value, naming ``what``.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"{what} is text, not {type(value).__name__}: {value!r}")
+    return value
+
+
+#: The one spelling of a day :func:`day` reads from a string.
+DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def day(value: Any) -> date | None:
+    """A declared day -- a native date or an exact ``YYYY-MM-DD`` -- or ``None``.
+
+    **Here rather than in the bibliography, where it started as**
+    ``confirmed_date``**'s parsing**, because every dated declaration asks it:
+    a source's ``confirmed``, a promise's and a boundary ratchet's ``until``, a
+    baseline scope's and a ratchet artifact's ``until``, and ``--until`` itself.
+    Each spelled it differently and each was wrong in one of three ways. A TOML
+    date-time is a :class:`date` subclass, so it passed the type test and then
+    raised ``TypeError`` comparing itself with today -- an uncaught crash under
+    ``claims`` for a promise. ``date.fromisoformat(str(value))`` read the integer
+    ``20261201`` as a day. And from 3.11 that parser takes the basic and week
+    forms too, none of which is the ``YYYY-MM-DD`` every refusal names.
+
+    ``None`` rather than a raise, because the refusal is the caller's: each
+    reader has its own exception type and names its own field.
+    """
+    if isinstance(value, date):
+        return None if isinstance(value, datetime) else value
+    if not isinstance(value, str) or not DAY.fullmatch(value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:  # the shape of a day, but not one: 2026-13-01
+        return None
 
 
 def member(registry: object, attribute: str) -> Any:

@@ -37,7 +37,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .. import stamps
-from ..contract import BaseRegistry, Entry
+from ..contract import BaseRegistry, Entry, day, string
 from ..prose import outside_fenced_blocks
 
 #: Codes the tool interprets, where behavior depends on the code meaning what it
@@ -104,6 +104,9 @@ STANDARDIZED: Mapping[str, str] = MappingProxyType({
 #: path, which is the readable form the forward direction exists to give back.
 ENTRY_KEYS = frozenset({"key", "target", "note", "repository", "confirmed"})
 
+#: The entry fields that are text. ``confirmed`` is the one that is not.
+TEXT_KEYS = ("key", "target", "note", "repository")
+
 
 def confirmed_date(value: Any, where: str) -> date:
     """The day this source was last verified, as a date and not a hopeful string.
@@ -126,18 +129,18 @@ def confirmed_date(value: Any, where: str) -> date:
     happened, which is the one thing a provenance record must never be able to
     say: the whole purpose is telling *true when written* from *wrong when
     written*, and a date nobody could have checked at settles neither.
+
+    What a day may be is :func:`~kinemata.contract.day`'s, shared with every
+    dated declaration. A date-time is refused rather than truncated: the record
+    is of a day, and truncating an offset time would pick one silently.
     """
-    if isinstance(value, date) and not isinstance(value, bool):
-        confirmed = value
-    else:
-        try:
-            confirmed = date.fromisoformat(str(value))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"{where}: confirmed is a date as YYYY-MM-DD and {value!r} is "
-                "not one. A source verified on an unreadable day is a source "
-                "nothing can say was verified."
-            ) from exc
+    confirmed = day(value)
+    if confirmed is None:
+        raise ValueError(
+            f"{where}: confirmed is a date as YYYY-MM-DD and {value!r} is "
+            "not one. A source verified on an unreadable day is a source "
+            "nothing can say was verified."
+        )
     if confirmed > date.today():
         raise ValueError(
             f"{where}: confirmed is {confirmed.isoformat()}, which has not "
@@ -147,12 +150,27 @@ def confirmed_date(value: Any, where: str) -> date:
     return confirmed
 
 
+def declared_confirmed(record: Mapping[str, Any], where: str) -> date | None:
+    """A record's ``confirmed`` field: absent, or the day :func:`confirmed_date` reads.
+
+    **The empty string is absent, and it is the only value that is.** The
+    reasoning is ``test_a_confirmed_date_that_is_not_a_date_is_refused``'s, which
+    pins it on purpose. Every other falsy value -- ``0``, ``False``, ``None``, an
+    empty list or mapping -- used to be dropped by a truthiness test, so a
+    malformed date declared nothing and read as an entry nobody had dated yet.
+    Shared with the resource list for :func:`confirmed_date`'s own reason.
+    """
+    if "confirmed" not in record or record["confirmed"] == "":
+        return None
+    return confirmed_date(record["confirmed"], where)
+
+
 def _code(text: Any, where: str) -> str:
     """One type code, canonically spelled, or a refusal naming ``where``."""
-    code = str(text)
+    code = text if isinstance(text, str) else ""
     if len(code) != stamps.TYPE_LENGTH or not code.isalpha() or not code.isascii():
         raise ValueError(
-            f"{where}: {code!r} is not a type code -- exactly "
+            f"{where}: {text!r} is not a type code -- exactly "
             f"{stamps.TYPE_LENGTH} letters, matched case-insensitively"
         )
     return stamps.canonical_key(code)
@@ -266,7 +284,9 @@ class Bibliography(BaseRegistry):
                     f"reserved core grows by explicit decision, and reserving "
                     f"it again here would redefine it rather than add to it."
                 )
-            merged[code] = str(meaning)
+            merged[code] = string(
+                meaning, f"registry {self.name!r}: reserved {tier} {code}'s meaning"
+            )
         return merged
 
     def _project_types(self, types: Mapping[str, Any] | None) -> dict[str, str]:
@@ -292,11 +312,12 @@ class Bibliography(BaseRegistry):
         notices = list(self.notices)
         for raw, meaning in (types or {}).items():
             code = _code(raw, f"registry {self.name!r}: type")
+            meaning = string(meaning, f"registry {self.name!r}: type {code}'s meaning")
             if code in self.interpreted:
                 raise ValueError(
                     f"registry {self.name!r}: {code} is reserved for "
                     f"{self.interpreted[code]!r}, and this tool acts on that "
-                    f"meaning. Redefining it as {str(meaning)!r} would leave a "
+                    f"meaning. Redefining it as {meaning!r} would leave a "
                     "check answering a different question than it reports. "
                     "Choose another code."
                 )
@@ -304,10 +325,10 @@ class Bibliography(BaseRegistry):
                 notices.append(
                     f"registry {self.name!r}: {code} is standardized for "
                     f"{self.standardized[code]!r} and this project defines it "
-                    f"as {str(meaning)!r}. Nothing here reads the code, so this "
+                    f"as {meaning!r}. Nothing here reads the code, so this "
                     "is legibility across projects rather than a broken check."
                 )
-            declared[code] = str(meaning)
+            declared[code] = meaning
         self.notices = tuple(notices)
         return declared
 
@@ -349,16 +370,22 @@ class Bibliography(BaseRegistry):
                 f"{', '.join(sorted(unknown))}, which means nothing here "
                 f"(known: {', '.join(sorted(ENTRY_KEYS))})."
             )
+        # Before the missing check, which tests truthiness: a `False` target
+        # was reported *missing* and a `True` one loaded as the text "True".
+        label = record["key"] if isinstance(record.get("key"), str) else "?"
+        for field in TEXT_KEYS:
+            if field in record:
+                string(record[field], f"{where} ({label}): {field}")
         missing = [field for field in ("key", "target", "note")
                    if not record.get(field)]
         if missing:
             raise ValueError(
-                f"{where} ({record.get('key', '?')}) is missing "
+                f"{where} ({label}) is missing "
                 f"{', '.join(missing)}. An entry needs the key, what it points "
                 "at, and a note a reader can understand without resolving it."
             )
         try:
-            key = stamps.reference_key(str(record["key"]))
+            key = stamps.reference_key(record["key"])
         except stamps.StampError as exc:
             raise ValueError(f"{where}: {exc}") from exc
 
@@ -376,12 +403,12 @@ class Bibliography(BaseRegistry):
                 "are unique within a type, so this is one key with two sources "
                 "rather than two keys."
             )
-        seen[key] = str(record["target"])
+        seen[key] = record["target"]
 
         extra = {
             "type": code,
-            "target": str(record["target"]),
-            "note": str(record["note"]),
+            "target": record["target"],
+            "note": record["note"],
         }
         # The code and the field have to agree, and neither alone says enough.
         # An external code with no repository says the source is somewhere else
@@ -406,9 +433,10 @@ class Bibliography(BaseRegistry):
                    "say one thing and the code another.")
             )
         if record.get("repository"):
-            extra["repository"] = str(record["repository"])
-        if record.get("confirmed"):
-            extra["confirmed"] = confirmed_date(record["confirmed"], where).isoformat()
+            extra["repository"] = record["repository"]
+        confirmed = declared_confirmed(record, f"{where} ({key})")
+        if confirmed is not None:
+            extra["confirmed"] = confirmed.isoformat()
         return Entry(
             id=key,
             extra=extra,

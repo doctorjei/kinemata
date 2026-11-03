@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
-from ..contract import _BOUNDARY, BaseRegistry, Entry
+from ..contract import _BOUNDARY, BaseRegistry, Entry, string
 
 
 def bounded(word: str) -> str:
@@ -124,16 +124,21 @@ class Substitutions(BaseRegistry):
         self.match_mode = "prose" if boundary == "prose" else "raw"
 
         for forbidden, preferred in words.items():
+            string(forbidden, "a forbidden spelling")
             if not forbidden:
                 raise ValueError("a forbidden spelling may not be empty")
-            pattern = BOUNDARIES[boundary](str(forbidden))
+            # Refused rather than stringified: a list or a mapping here became
+            # its own repr as the entry's identifier, a "preferred spelling"
+            # nobody wrote, which every finding then recommended.
+            string(preferred, f"the replacement for {forbidden!r}")
+            pattern = BOUNDARIES[boundary](forbidden)
             if not case_sensitive:
                 pattern = f"(?i){pattern}"
             self._entries.append(
                 Entry(
-                    id=str(preferred),
+                    id=preferred,
                     antipatterns=(pattern,),
-                    extra={"instead_of": str(forbidden)},
+                    extra={"instead_of": forbidden},
                 )
             )
 

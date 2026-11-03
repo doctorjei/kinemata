@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 import yapyon
 
 from .bypass import Bypass, is_strays_scope
+from .contract import day
 from .coverage import Covered
 from .parity import VALUE_DIRECTION, is_parity_scope
 from .probe import is_probe_scope
@@ -832,13 +833,12 @@ def _read_scope(raw: object, where: str, *, legacy: bool = False) -> Scope:
             f"{where}: this baseline names no date it lapses. "
             "Re-record it with --until YYYY-MM-DD."
         )
-    try:
-        if not isinstance(raw_until, str):
-            raise ValueError
-        until = date.fromisoformat(raw_until)
-    except ValueError as exc:
+    # A string, as this file has always held; `day` would also take a date
+    # object, which neither Yapyon nor JSON can produce.
+    until = day(raw_until) if isinstance(raw_until, str) else None
+    if until is None:
         raise BaselineError(f"{where}: 'until' is {raw_until!r}, which is not a date. "
-                            "Write it as YYYY-MM-DD.") from exc
+                            "Write it as YYYY-MM-DD.")
     by, note = raw.get("by", ""), raw.get("note", "")
     if not isinstance(by, str) or not isinstance(note, str):
         raise BaselineError(f"{where}: 'by' and 'note' must be strings")

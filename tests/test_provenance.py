@@ -76,9 +76,8 @@ def project(tmp_path, document, *, citations="provenance = true"):
     """The same tree, reachable through the command line."""
     tree(tmp_path, document)
     write(tmp_path, "words.toml", """
-        [[word]]
-        prefer = "color"
-        instead_of = ["colour"]
+        [words]
+        colour = "color"
     """)
     return write(tmp_path, "kinemata.toml", f"""
         [project]

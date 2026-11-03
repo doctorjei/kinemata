@@ -23,6 +23,7 @@ from typing import Literal
 import yapyon
 
 from .bypass import _walk as _project_files
+from .contract import day
 from .exclusion import excluded
 
 RATCHET_DIRECTORY = Path(".config") / "kinemata" / "ratchets"
@@ -727,10 +728,9 @@ def _artifact_record(path: Path, raw: object) -> Artifact:
     ):
         raise BoundaryError(f"{path}: boundary ratchet files must be paths; re-record it")
     tally = _read_tally(raw["findings"], path)
-    try:
-        until = date.fromisoformat(raw["until"])
-    except ValueError as exc:
-        raise BoundaryError(f"{path}: boundary ratchet expiry is not YYYY-MM-DD") from exc
+    until = day(raw["until"])
+    if until is None:
+        raise BoundaryError(f"{path}: boundary ratchet expiry is not YYYY-MM-DD")
     return Artifact(
         owner=raw["owner"], kind=raw["kind"], rule=raw["rule"],
         files=tuple(raw["files"]), until=until, findings=tally,

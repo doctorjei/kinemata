@@ -51,7 +51,6 @@ import re
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -96,6 +95,7 @@ from .contract import (
     Registry,
     Selected,
     closure_guard,
+    day,
     field_path,
     member,
     missing_members,
@@ -1926,18 +1926,16 @@ def _promise(entry: Any, path: Path) -> Promise:
             f"no date it lapses. Write {PROMISE_FORM} -- there is no value "
             "meaning never."
         )
-    until = entry["until"]
-    # `date`, because TOML parses a bare 2026-12-01 into one; a quoted string is
-    # the likelier spelling and both should work.
-    if not isinstance(until, date):
-        try:
-            until = date.fromisoformat(str(until))
-        except ValueError as exc:
-            raise ConfigError(
-                f"{path}: promise {entry.get('path') or entry.get('what')!r} is "
-                f"deferred until {until!r}, which is not a date. Write it as "
-                "YYYY-MM-DD."
-            ) from exc
+    # A native date, because TOML parses a bare 2026-12-01 into one; a quoted
+    # string is the likelier spelling and both should work. A TOML date-time
+    # used to pass as a date here and crash `claims` comparing it with today.
+    until = day(entry["until"])
+    if until is None:
+        raise ConfigError(
+            f"{path}: promise {entry.get('path') or entry.get('what')!r} is "
+            f"deferred until {entry['until']!r}, which is not a date. Write it as "
+            "YYYY-MM-DD."
+        )
     try:
         return Promise(
             until=until,
@@ -3092,16 +3090,12 @@ def _build_boundaries(
             if not isinstance(raw_ratchet, dict):
                 raise ConfigError(f"{where} [boundary.ratchet] is a table, not {raw_ratchet!r}")
             _reject_unknown(raw_ratchet, RATCHET_KEYS, f"{where} [boundary.ratchet]")
-            raw_until = raw_ratchet.get("until")
-            try:
-                until = (
-                    raw_until if isinstance(raw_until, date)
-                    else date.fromisoformat(str(raw_until))
-                )
-            except ValueError as exc:
+            until = day(raw_ratchet.get("until"))
+            if until is None:
                 raise ConfigError(
-                    f"{where} [boundary.ratchet] needs until = 'YYYY-MM-DD'"
-                ) from exc
+                    f"{where} [boundary.ratchet] needs until = 'YYYY-MM-DD', "
+                    f"not {raw_ratchet.get('until')!r}"
+                )
             ratchet = Ratchet(until=until)
         built.append(Boundary(
             name=name, kind=kind, only=only, exclude=excluded, imports=imports,

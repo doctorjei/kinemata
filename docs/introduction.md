@@ -108,7 +108,12 @@ A spelling source contains a `words` mapping of forbidden to preferred spellings
 a bare mapping of pairs is also supported, as it is in legacy TOML. A bibliography
 contains an `entry` list of mappings with `key`, `target`, `note`, and the optional
 `repository` and `confirmed` fields. Its optional `types` mapping declares project
-type codes. For example:
+type codes. Every field but `confirmed` is a string in both formats, and a value of
+any other type — a number, a boolean, `None`, a list, a mapping or a TOML date — is
+refused naming the source, the entry and the field rather than converted to text.
+`confirmed` is a `YYYY-MM-DD` string or, in legacy TOML, a native date; an empty
+string reads as absent, and anything else is refused, including a TOML date-time.
+For example:
 
 ```yapyon
 entry:
@@ -988,7 +993,7 @@ while any call went unmeasured, because an unmeasured call cannot earn an accept
 finding. This deliberately does not decide which `shutil.*` members are mutations: the
 selector declares the family the project means.
 
-A rule may carry `[boundary.ratchet] until = "YYYY-MM-DD"`. New accepted-finding artifacts
+A rule may carry `[boundary.ratchet] until = "YYYY-MM-DD"` (or a native TOML date). New accepted-finding artifacts
 live at :shown:`.config/kinemata/ratchets/<rule>.yap`, under the rule's safe name. They
 carry its owner, kind, expiry, covered file list and a fingerprint of the **policy itself**.
 Legacy :shown:`.kinemata/ratchets/<rule>.json` remains readable; reads never migrate or
@@ -1202,6 +1207,14 @@ outside, so the following are `ConfigError`, not silent skips:
   `home` of one path became fragments every path contains. The refusal spells the fix
 - a config declaring **no check at all** — every command it configures would pass by doing nothing
 - a `[[promise]]` with no `until`, an unparseable date, or a `note` with no `by`
+- a date that is not a day, wherever one is declared: a promise's or a `[boundary.ratchet]`'s
+  `until`, a baseline scope's or a ratchet artifact's `until`, `--until`, and a source's or
+  resource's `confirmed`. Each reads one thing: a `YYYY-MM-DD` string, exactly, or in TOML a
+  native date. A TOML date-time is refused — under `claims` a promise carrying one used to crash
+  comparing itself with today — and so are an integer such as `20261201`, the basic and week
+  forms Python's ISO parser also takes, and any other type. Only the declarations here are
+  `ConfigError`: a baseline scope's date and `--until` raise `BaselineError` and a ratchet
+  artifact's raises `BoundaryError`, each also exiting 2
 - a `[[count]]` naming a `run` no `[command]` declares, or giving both `command` and `run`
 - a `[[count]]` whose `occurrence` is neither `every` nor `first` — a misspelling that fell back to
   the default would re-read the history the key exists to stop reading
@@ -1259,10 +1272,18 @@ outside, so the following are `ConfigError`, not silent skips:
   bare word — `prose`, borrowed from the other table — lands in the second, which is why a typo
   is the likeliest way to arrive at one. A project that genuinely wants either sets `boundary`
   on a registry class of its own, where it is Python somebody wrote
-- a baseline with no `until`, or `--record` without one — and an unsigned `--note`
+- a baseline with no `until`, or `--record` without one — and an unsigned `--note`. These raise
+  `BaselineError` rather than `ConfigError`, and also exit 2
 - a `bibliography` whose source is missing, declares no entries, misspells a field or a table,
   or holds a key of the wrong width. Two spellings of one key is the re-derivation this project
   exists to catch, so a short number is refused rather than padded
+- a supporting-source field of the wrong type: a forbidden spelling or its replacement, a
+  `bibliography` entry's `key`, `target`, `note` or `repository`, a declared type's meaning, or a
+  resource's `path` or `note` that is not a string. Each used to be converted to text, so a nested
+  replacement became the entry's identifier as its own `repr`; a falsy one was dropped or called
+  missing. A `confirmed` that is not a `YYYY-MM-DD` string or a native TOML date is refused the
+  same way in both a bibliography and a resource list — a falsy value is no longer dropped, and a
+  TOML date-time is refused rather than crashing the load; only the empty string reads as absent
 - a reference key declared **twice anywhere in the project** — the key space is project-wide, not
   per file, so one key resolving to two sources is refused across every bibliography at once
 - a `bibliography` entry naming a type code nothing declares, and a project redefining an
