@@ -2191,6 +2191,16 @@ need, and measured against that tree rather than a fixture.
   about the source. `[[interpose]]` and `[[probe]]` observe and exercise a project *at run time*;
   a boundary rule is static by construction, because its subject is the import graph.
 
+- **accepted** · **A boundary policy selects files, not the functions or classes inside them**
+  (confirmed to the same adopter, 2026-11-02). `only` and `exclude` choose source files, and a
+  call rule's `homes` exempts matching file paths, so one module holding both configuration I/O and
+  unrelated JSON I/O cannot be split: banning `json.loads` there forbids the second, allowing the
+  module misses the first. The ratchet already records each finding's **enclosing scope**, but as
+  its identity, not as something a policy can select on, and nothing infers a call's purpose from
+  its arguments. **What would revive it:** a project that needs the split rather than asks whether
+  it exists — the adopter's question was explicitly a capability question — and then a scope
+  selector beside `homes`, using the scope the finding already carries.
+
 ### Found by the first outside audit, 2026-09-09
 
 An adopting project ran this over three of their repositories and inventoried their existing
