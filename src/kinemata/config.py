@@ -772,6 +772,16 @@ def _build_substitutions(spec: dict[str, Any], root: Path, path: Path) -> BaseRe
         if not path.is_file():
             raise ConfigError(f"{at}: no such file: {path}")
         document = _read_mapping(path)
+        # Refused rather than ignored, as a bibliography's file does: a key
+        # beside `words` is either a pair meant for the table or a setting this
+        # file cannot carry, and dropping it silently loses both.
+        extra = sorted(str(key) for key in document if key != "words")
+        if "words" in document and extra:
+            raise ConfigError(
+                f"{path}: {at}: declares {', '.join(extra)} beside 'words'. A "
+                "source file holds the pairs under 'words' or at the top "
+                "level, not both."
+            )
         words = document.get("words", document)
     if words is not None and not isinstance(words, Mapping):
         raise ConfigError(f"{path}: {at}: words is a mapping, not {type(words).__name__}")

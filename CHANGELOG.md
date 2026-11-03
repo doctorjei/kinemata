@@ -50,6 +50,7 @@ What an existing config sees on upgrading:
   any supporting-source text field that is not a string — a spelling or its replacement, a
   bibliography entry's `key`, `target`, `note` or `repository`, a type's meaning, a resource's
   `path` or `note`. Rewrite a date as `YYYY-MM-DD`; an empty `confirmed` string is still absent.
+  A word list's source file that holds `words` beside another top-level key now refuses too.
 - **New baselines are literal Yapyon at `.config/kinemata/baseline.yap` [0TS69ZV-Pa], format v2.**
   Legacy JSON remains readable without migration or date changes, but writers refuse it with an explicit
   verified conversion path. Conversion retains finding identities/counts, coverage and population
@@ -113,6 +114,8 @@ What an existing config sees on upgrading:
   and `--until` no longer accept an integer such as `20261201` or Python's basic and week ISO forms.
   A TOML date-time `until` is refused at load: under `claims` a promise carrying one crashed with
   a `TypeError`, and a ratchet carrying one was written into an artifact its own reader refused.
+- **A word list's source file refuses a key beside `words`.** It was silently ignored in both
+  formats. Pairs written at the top level, with no `words` table, still load.
 - **`confirm --write` rewrites a native TOML `confirmed = 2020-01-01` in a legacy resource list.**
   The loader accepted it, but the writer matched only the quoted form and exited 2 advising a
   rerun that could not help. The date stays unquoted when rewritten.

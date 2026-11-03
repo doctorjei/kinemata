@@ -641,7 +641,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **2297 tests**, and
+The companion guard is a number with an oracle. This suite is **2301 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 
@@ -866,7 +866,8 @@ suffixes = [".md", ".py"]
 ```
 
 A `.yap` spelling source is a literal mapping document, usually with the pairs
-under `words`; a bare mapping also works. Legacy TOML sources remain supported.
+under `words`; a bare mapping also works, but not both in one file. Legacy TOML
+sources remain supported.
 The source path stays relative to the project root, and deferred expressions are
 refused without evaluation. Bibliography sources support the same format choice;
 see [supporting registry sources](docs/introduction.md#supporting-registry-sources).

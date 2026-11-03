@@ -105,7 +105,8 @@ are also recognized by the default claims and citation-provenance readers, just
 like TOML references; no project-specific suffix extension is needed.
 
 A spelling source contains a `words` mapping of forbidden to preferred spellings;
-a bare mapping of pairs is also supported, as it is in legacy TOML. A bibliography
+a bare mapping of pairs is also supported, as it is in legacy TOML. A key beside
+`words` is refused rather than ignored. A bibliography
 contains an `entry` list of mappings with `key`, `target`, `note`, and the optional
 `repository` and `confirmed` fields. Its optional `types` mapping declares project
 type codes. Every field but `confirmed` is a string in both formats, and a value of

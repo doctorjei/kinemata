@@ -143,6 +143,26 @@ def test_a_replacement_that_is_not_text_is_refused(tmp_path, suffix, replacement
     refused(config, str(source), "behaviour", "replacement")
 
 
+@pytest.mark.parametrize("suffix, body", [
+    (".toml", 'style = "us"\n[words]\nbehaviour = "behavior"\n'),
+    (".yap", 'words: {behaviour: "behavior"}\nstyle: "us"\n'),
+])
+def test_a_key_beside_words_is_refused_rather_than_ignored(tmp_path, suffix, body):
+    source = write(tmp_path, f"words{suffix}", body)
+    config = registry_config(tmp_path, "substitutions", source.name)
+    refused(config, str(source), "style", "beside 'words'")
+
+
+@pytest.mark.parametrize("suffix, body", [
+    (".toml", 'behaviour = "behavior"\ncolour = "color"\n'),
+    (".yap", 'behaviour: "behavior"\ncolour: "color"\n'),
+])
+def test_pairs_at_the_top_level_still_load(tmp_path, suffix, body):
+    source = write(tmp_path, f"words{suffix}", body)
+    config = registry_config(tmp_path, "substitutions", source.name)
+    assert load(config)
+
+
 @pytest.mark.parametrize("words", [
     {"behaviour": ["behavior"]},
     {"behaviour": {"us": "behavior"}},
