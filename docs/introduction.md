@@ -1016,21 +1016,20 @@ and refuse to write after a blocked, vacuous, or unjudged scan. These artifacts 
 intentionally outside `kinemata baseline`: a selected rule's writer never reads,
 rewrites, or deletes global-baseline records or another boundary rule's artifact.
 
-An evidence artifact must be a private regular file. Symbolic links (including dangling
-links), directory junctions, shared hardlink inodes and aliases in the managed parent
-directories are refused without inspecting another owner's contents. Normal record/prune
-writes prepare a separate complete file in the same directory and atomically replace the
-selected entry, rather than opening an existing inode for truncation. An alias inserted at
-the final replacement cannot turn that write into a write through its other owner. Reads
-recheck the private entry before consuming data and compare opened-file identity when the
-filesystem supplies it. These operations retain a portable regular-file path; optional
-no-follow flags and opened-file identity are not platform requirements.
+Record/prune writes prepare a complete file beside the destination and atomically replace
+it, never opening an existing file for truncation. **Links are honored, not refused.** A
+symbolic link at the ratchet path, or at one of its parent directories, is followed, and the
+write lands at its target when that target is this rule's Yapyon ratchet or does not exist
+yet. A link onto another rule's ratchet, or onto any file that is not a ratchet, is refused
+and nothing is changed. A plain, unlinked ratchet path is this rule's by location and is
+always writable, so a damaged ratchet can be re-recorded. A hardlinked ratchet **diverges on
+write**: the replace gives this name a new file, and every other name keeps its old content.
 
-**Parent directories are assumed stable during an operation.** This is owner isolation
-inside the configured project, not an IO sandbox against an actor able to rename or
-retarget arbitrary ancestors between checks or rewrite the configuration itself. The
-configured project root may resolve normally; managed artifact aliases are not resolved
-into permission to write their targets.
+**Parent directories are assumed stable during an operation.** The destination is judged
+again just before the replace, so a link retargeted while the file was being prepared is
+refused, but this is owner isolation inside the configured project, not an IO sandbox against
+an actor able to rename or retarget arbitrary ancestors between checks or rewrite the
+configuration itself.
 
 **Boundary ratchet migration.** Legacy writers refuse with an explicit transition rather
 than creating a second owner or writing Yapyon under a JSON suffix. Convert one selected

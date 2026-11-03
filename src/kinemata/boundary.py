@@ -12,9 +12,7 @@ import ast
 import fnmatch
 import hashlib
 import json
-import os
 import re
-import stat
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -39,11 +37,6 @@ TYPE_CHECKING_POLICIES = ("include", "ignore")
 #: module-level record and a function-level one never share a key by accident.
 MODULE_SCOPE = "<module>"
 _RULE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
-#: Junctions are directory aliases on Windows even when S_ISLNK is false.
-_ALIAS_REPARSE_TAGS = frozenset(
-    getattr(stat, name) for name in ("IO_REPARSE_TAG_SYMLINK", "IO_REPARSE_TAG_MOUNT_POINT")
-    if hasattr(stat, name)
-)
 
 
 class BoundaryError(Exception):
@@ -677,88 +670,38 @@ def split_findings(
     return tuple(live), tuple(kept)
 
 
-def _alias_entry(state: os.stat_result) -> bool:
-    return (stat.S_ISLNK(state.st_mode)
-            or getattr(state, "st_reparse_tag", None) in _ALIAS_REPARSE_TAGS)
+def _write_target(path: Path, owner: str) -> Path:
+    """Where a write lands: links are followed, never used to replace another's data.
 
-
-def _private_artifact(path: Path, *, missing_ok: bool = False) -> os.stat_result | None:
-    """Inspect only this entry and its parents, never other owners' contents.
-
-    Do not resolve the managed path: that would bless a symlink's target as the
-    selected owner. Config has already resolved the project root. Managed parent
-    directories must remain stable during this operation; this is not a sandbox
-    against an actor able to rename arbitrary ancestors between checks.
+    A link somebody made on purpose is honored and the write lands at its target.
+    A plain managed path is this owner's by location and stays writable, which is
+    how a damaged ratchet is re-recorded. A path that resolves elsewhere is judged
+    at its destination: an existing target must already be this rule's Yapyon
+    ratchet. Hardlinks need no check, because the atomic replace gives this name a
+    new inode and every other name keeps its old content. Parent directories are
+    assumed stable between this check and the replace; this is owner isolation,
+    not an IO sandbox.
     """
+    target = path.resolve()
+    if target == path.absolute() or not (target.exists() or target.is_symlink()):
+        return target
+    refused = (f"{path}: resolves to {target}, which is not this rule's boundary ratchet; "
+               "a link may point at this rule's file or at nothing yet. No file was changed")
+    if target.suffix != ".yap":
+        raise BoundaryError(refused)
     try:
-        for parent in reversed(path.absolute().parents):
-            state = parent.lstat()
-            if _alias_entry(state):
-                raise BoundaryError(
-                    f"{path}: boundary ratchet parent {parent} is a filesystem alias; "
-                    "use a private directory. No artifact was written."
-                )
-            if not stat.S_ISDIR(state.st_mode):
-                raise BoundaryError(f"{path}: boundary ratchet parent {parent} is not a directory")
-        state = path.lstat()
-    except FileNotFoundError as exc:
-        if missing_ok:
-            return None
-        raise BoundaryError(f"cannot inspect boundary ratchet {path}: {exc}") from exc
-    except OSError as exc:
-        raise BoundaryError(f"cannot inspect boundary ratchet {path}: {exc}") from exc
-    if _alias_entry(state):
-        raise BoundaryError(
-            f"{path}: boundary ratchet is a filesystem alias (symbolic link or junction); "
-            "each owner needs a private regular file. No artifact was written."
-        )
-    if not stat.S_ISREG(state.st_mode):
-        raise BoundaryError(f"{path}: boundary ratchet must be a private regular file")
-    if state.st_nlink > 1:
-        raise BoundaryError(
-            f"{path}: boundary ratchet is a shared hardlink (link count {state.st_nlink}); "
-            "each owner needs a private regular file. No artifact was written."
-        )
-    return state
-
-
-def _artifact_bytes(path: Path) -> bytes:
-    """Recheck the private entry before consuming bytes; bind available identity.
-
-    No-follow flags and opened-file identity are optional OS/FS hardening. Zero
-    identity fields mean unavailable, not a different owner: the portable route
-    still rechecks private entry metadata before read. Meaningful IDs detect a
-    leaf replaced between lstat and open. This is the stable-parent ownership
-    assumption in _private_artifact, not an IO sandbox against arbitrary races.
-    """
-    before = _private_artifact(path)
-    descriptor: int | None = None
-    try:
-        flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
-                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        descriptor = os.open(path, flags)
-        with os.fdopen(descriptor, "rb") as stream:
-            descriptor = None
-            opened = os.fstat(stream.fileno())
-            current = _private_artifact(path)
-            if (before is None or current is None or not stat.S_ISREG(opened.st_mode)
-                    or opened.st_nlink > 1
-                    or (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino)
-                    or (before.st_ino and opened.st_ino and before.st_ino != opened.st_ino)
-                    or (before.st_dev and opened.st_dev and before.st_dev != opened.st_dev)):
-                raise BoundaryError(f"{path}: boundary ratchet changed while opening; no data read")
-            return stream.read()
-    except OSError as exc:
-        raise BoundaryError(f"cannot read boundary ratchet {path}: {exc}") from exc
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
+        existing = load_artifact(target)
+    except BoundaryError as exc:
+        raise BoundaryError(f"{refused} ({exc})") from exc
+    if existing.owner != owner:
+        raise BoundaryError(f"{refused} (owned by {existing.owner!r})")
+    return target
 
 
 def load_artifact(path: Path) -> Artifact:
     """Read literal Yapyon or legacy JSON v2, without changing either file."""
     try:
-        text = _artifact_bytes(path).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        text = path.read_bytes().decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         raw = (yapyon.loads_record(text, source=str(path))
                if path.suffix == ".yap" else json.loads(text))
     except (OSError, UnicodeError, json.JSONDecodeError, yapyon.AkanError) as exc:
@@ -795,7 +738,7 @@ def _artifact_record(path: Path, raw: object) -> Artifact:
 
 
 def writable_artifact(path: Path) -> None:
-    """Require the explicit legacy transition and this owner's private entry."""
+    """An explicit legacy transition, never new syntax under an old suffix."""
     if path.suffix != ".yap":
         raise BoundaryError(
             f"{path}: legacy JSON boundary ratchets are read-only. Convert explicitly "
@@ -803,17 +746,15 @@ def writable_artifact(path: Path) -> None:
             "the legacy owner. See docs/introduction.md, Boundary ratchet migration. "
             "No file was changed."
         )
-    _private_artifact(path, missing_ok=True)
 
 
 def _write_artifact(path: Path, artifact: Artifact, *, exclusive: bool = False) -> None:
     """Commit this owner's entry without ever opening an existing inode to write.
 
-    The public yapyon.dump_safe intentionally follows destination symlinks, so it
-    cannot preserve rule ownership here. Use the standard-library same-directory
-    temporary/replace pattern, not baseline's separate lifecycle/error owner:
-    boundary must stay independent of that module. Parent directories are
-    assumed stable; existing parent aliases are refused, not resolved through.
+    The public yapyon.dump_safe follows destination links without asking whose data
+    is there, so it cannot preserve rule ownership here. Use the standard-library
+    same-directory temporary/replace pattern, not baseline's separate
+    lifecycle/error owner: boundary must stay independent of that module.
     """
     writable_artifact(path)
     document = artifact.document()
@@ -827,23 +768,26 @@ def _write_artifact(path: Path, artifact: Artifact, *, exclusive: bool = False) 
     temporary: Path | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        writable_artifact(path)
+        target = _write_target(path, artifact.owner)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if exclusive:
-            with path.open("x", encoding="utf-8") as stream:
+            with target.open("x", encoding="utf-8") as stream:
                 stream.write(text)
         else:
             with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=path.parent,
+                mode="w", encoding="utf-8", dir=target.parent,
                 # A full destination prefix overflows for valid long rule names.
                 prefix=".br-", delete=False,
             ) as stream:
                 temporary = Path(stream.name)
                 stream.write(text)
-            # Refuse aliases introduced while preparing. An alias inserted after
-            # this check is replaced as a directory entry, never truncated or
-            # followed: its other owner's inode remains untouched.
-            writable_artifact(path)
-            temporary.replace(path)
+            # Judge the destination again after preparing: a link retargeted
+            # meanwhile is refused rather than written through.
+            if _write_target(path, artifact.owner) != target:
+                raise BoundaryError(
+                    f"{path}: destination changed while writing; no file was changed"
+                )
+            temporary.replace(target)
     except (OSError, UnicodeError) as exc:
         raise BoundaryError(f"cannot write boundary ratchet {path}: {exc}") from exc
     finally:
@@ -866,11 +810,11 @@ def migrate_artifact(source: Path, destination: Path) -> Artifact:
     if source.suffix == ".yap":
         raise BoundaryError(f"{source}: already a Yapyon boundary ratchet")
     try:
-        before = _artifact_bytes(source)
+        before = source.read_bytes()
         artifact = load_artifact(source)
         _write_artifact(destination, artifact, exclusive=True)
         verified = load_artifact(destination)
-        if verified != artifact or _artifact_bytes(source) != before:
+        if verified != artifact or source.read_bytes() != before:
             raise BoundaryError(
                 f"{source}: migration verification failed; the legacy owner was not "
                 "removed. Inspect both files before proceeding."

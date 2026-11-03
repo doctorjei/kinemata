@@ -1,16 +1,16 @@
-"""Selected ratchet writers cannot follow another owner's filesystem aliases.
+"""Selected ratchet writers honor links but never replace another's data through one.
 
-Artifact contents can even describe the same rule in another project. A matching
-fingerprint is not permission to replace that project's file through this one's
-managed name. Every victim here is disposable and checked byte-for-byte.
+A link someone made on purpose is followed: the write lands at its target when that
+target is this rule's ratchet or does not exist yet. A link onto another owner's
+ratchet, or onto anything that is not a ratchet, is refused. Hardlinks diverge on
+write, because the atomic replace gives this name a new inode. Every victim here is
+disposable and checked byte-for-byte.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yapyon
@@ -70,14 +70,6 @@ def other(root):
     return root / RATCHET_DIRECTORY / "other-layer.yap"
 
 
-def compatible_other_project(root):
-    """An independently owned artifact may legitimately have the same policy."""
-    path = root / "other-project" / RATCHET_DIRECTORY / "layer.yap"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(selected(root).read_bytes())
-    return path
-
-
 def alias(path, target, kind):
     path.unlink(missing_ok=True)
     if kind == "hardlink":
@@ -87,135 +79,168 @@ def alias(path, target, kind):
         path.symlink_to(value)
 
 
+def more_findings(root):
+    write(root / "pkg/m.py", "import private_layer\n" * 3)
+
+
+def findings(path):
+    return list(yapyon.loads_record(path.read_text())["findings"].values())
+
+
 @pytest.mark.parametrize("flag", ["--record", "--prune"])
-@pytest.mark.parametrize("kind", ["symlink", "relative-symlink", "hardlink", "dangling-symlink"])
-def test_selected_writers_refuse_file_aliases_without_changing_other_bytes(
+@pytest.mark.parametrize("kind", ["symlink", "relative-symlink"])
+def test_a_link_onto_another_rules_ratchet_is_refused_without_changing_it(
     project, capsys, flag, kind,
 ):
-    victim = other(project) if flag == "--record" else compatible_other_project(project)
-    if kind == "dangling-symlink":
-        victim.unlink()
-    original = victim.read_bytes() if victim.exists() else None
-    path = selected(project)
+    victim, path = other(project), selected(project)
+    before = victim.read_bytes()
     alias(path, victim, kind)
-    write(project / "pkg/m.py", "import private_layer\n" * 3 if flag == "--record" else "pass\n")
+    more_findings(project) if flag == "--record" else write(project / "pkg/m.py", "pass\n")
     capsys.readouterr()
     status = command(project, flag=flag)
-    # Check the victim before the verdict: the original writer returned 0 after
-    # truncating a different owner's inode (or creating a dangling link's target).
-    assert (victim.read_bytes() if victim.exists() else None) == original
+    assert victim.read_bytes() == before
     assert status == 2
-    error = capsys.readouterr().err
-    assert str(path) in error
-    assert "alias" in error or "symbolic" in error or "hardlink" in error
-    if kind == "hardlink":
-        assert path.samefile(victim)
+    assert "'other-layer'" in capsys.readouterr().err
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize("content", [b"somebody's notes\n", b"\xff not text\n"])
+def test_a_link_onto_a_file_that_is_not_a_ratchet_is_refused(project, capsys, content):
+    victim, path = write(project / "notes.yap", ""), selected(project)
+    victim.write_bytes(content)
+    alias(path, victim, "symlink")
+    more_findings(project)
+    capsys.readouterr()
+    assert command(project) == 2
+    assert victim.read_bytes() == content
+    assert "not this rule's boundary ratchet" in capsys.readouterr().err
+
+
+def test_a_link_onto_a_json_file_is_refused_even_when_it_is_this_rules(project):
+    victim = project / "elsewhere" / "layer.json"
+    write(victim, json.dumps(yapyon.loads_record(selected(project).read_text())))
+    before = victim.read_bytes()
+    alias(selected(project), victim, "symlink")
+    more_findings(project)
+    assert command(project) == 2
+    assert victim.read_bytes() == before
+
+
+@pytest.mark.parametrize("flag", ["--record", "--prune"])
+@pytest.mark.parametrize("kind", ["symlink", "relative-symlink"])
+def test_an_intentional_link_to_this_rules_ratchet_is_followed_and_kept(
+    project, flag, kind,
+):
+    path, untouched = selected(project), other(project)
+    before = untouched.read_bytes()
+    target = project / "shared" / "layer.yap"
+    target.parent.mkdir()
+    path.rename(target)
+    alias(path, target, kind)
+    if flag == "--record":
+        more_findings(project)
+        expected = [3]
     else:
-        assert path.is_symlink()
+        write(project / "pkg/m.py", "pass\n")
+        expected = []
+    assert command(project, flag=flag) == 0
+    assert path.is_symlink()
+    assert findings(target) == expected
+    assert untouched.read_bytes() == before
+
+
+def test_a_dangling_link_is_created_at_its_target(project):
+    path = selected(project)
+    target = project / "shared" / "layer.yap"
+    target.parent.mkdir()
+    alias(path, target, "symlink")
+    assert command(project) == 0
+    assert path.is_symlink()
+    assert findings(target) == [2]
+
+
+def test_a_hardlink_diverges_on_write_and_the_other_name_keeps_its_bytes(project):
+    path = selected(project)
+    twin = project / "snapshot" / "layer.yap"
+    twin.parent.mkdir()
+    os.link(path, twin)
+    before = twin.read_bytes()
+    more_findings(project)
+    assert command(project) == 0
+    assert twin.read_bytes() == before
+    assert not path.samefile(twin)
+    assert findings(path) == [3]
 
 
 @pytest.mark.parametrize("flag", ["--record", "--prune"])
 @pytest.mark.parametrize("component", [".config", ".config/kinemata", str(RATCHET_DIRECTORY)])
-def test_selected_writers_refuse_parent_aliases_without_writing_the_other_store(
-    project, capsys, flag, component,
-):
+def test_an_intentionally_linked_parent_directory_is_followed(project, flag, component):
     parent = project / component
-    foreign = project / "foreign-store"
-    parent.rename(foreign)
-    parent.symlink_to(foreign, target_is_directory=True)
-    victim = selected(project)
-    before = victim.read_bytes()
-    write(project / "pkg/m.py", "import private_layer\n" * 3 if flag == "--record" else "pass\n")
-    capsys.readouterr()
-    status = command(project, flag=flag)
-    assert victim.read_bytes() == before
-    assert status == 2
-    assert str(parent) in capsys.readouterr().err
+    store = project / "relocated-store"
+    parent.rename(store)
+    parent.symlink_to(store, target_is_directory=True)
+    if flag == "--record":
+        more_findings(project)
+        expected = [3]
+    else:
+        write(project / "pkg/m.py", "pass\n")
+        expected = []
+    assert command(project, flag=flag) == 0
     assert parent.is_symlink()
+    assert findings(selected(project).resolve()) == expected
 
 
-def test_selected_prune_does_not_read_a_known_link_target(project, monkeypatch, capsys):
-    victim = other(project)
+def test_a_linked_parent_holding_another_owners_file_is_refused(project, capsys):
+    parent = project / RATCHET_DIRECTORY
+    foreign = project / "foreign-store"
+    foreign.mkdir()
+    victim = foreign / "layer.yap"
+    victim.write_bytes(other(project).read_bytes())
     before = victim.read_bytes()
-    path = selected(project)
-    alias(path, victim, "symlink")
-    read_text = Path.read_text
-
-    def observed(chosen, *args, **kwargs):
-        if chosen == path:
-            pytest.fail("selected prune dereferenced an artifact alias")
-        return read_text(chosen, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", observed)
-    assert command(project, flag="--prune") == 2
+    for item in parent.iterdir():
+        item.unlink()
+    parent.rmdir()
+    parent.symlink_to(foreign, target_is_directory=True)
+    more_findings(project)
+    capsys.readouterr()
+    assert command(project) == 2
     assert victim.read_bytes() == before
-    assert str(path) in capsys.readouterr().err
+    assert "owned by 'other-layer'" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("flag", ["--record", "--prune"])
-@pytest.mark.parametrize("parent", [False, True], ids=["leaf", "parent"])
-def test_windows_reparse_alias_metadata_is_not_treated_as_a_private_file(
-    project, monkeypatch, flag, parent,
-):
-    path = selected(project)
-    aliased = path.parent if parent else path
-    before = path.read_bytes(), other(project).read_bytes()
-    tag = 0xA0000003  # Windows mount-point/junction reparse tag, simulated portably.
-    monkeypatch.setattr(boundary_module, "_ALIAS_REPARSE_TAGS", frozenset({tag}))
-    lstat = Path.lstat
-
-    def reparse(chosen, *args, **kwargs):
-        state = lstat(chosen, *args, **kwargs)
-        if chosen == aliased:
-            return SimpleNamespace(st_mode=state.st_mode, st_nlink=state.st_nlink,
-                                   st_dev=state.st_dev, st_ino=state.st_ino,
-                                   st_reparse_tag=tag)
-        return state
-
-    monkeypatch.setattr(Path, "lstat", reparse)
-    assert command(project, flag=flag) == 2
-    assert (path.read_bytes(), other(project).read_bytes()) == before
-
-
-@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
-def test_portable_read_rejects_inode_replacement_before_consuming_target_data(
-    project, monkeypatch, capsys, kind,
+def test_a_link_retargeted_while_writing_is_refused_and_leaves_no_temporary(
+    project, monkeypatch, capsys,
 ):
     path, victim = selected(project), other(project)
-    victim.write_bytes(b"not the selected data: \xff\n")
-    before = victim.read_bytes()
-    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
-    open_file, fdopen = os.open, os.fdopen
+    target = project / "shared" / "layer.yap"
+    target.parent.mkdir()
+    path.rename(target)
+    alias(path, target, "symlink")
+    before = target.read_bytes(), victim.read_bytes()
+    names = sorted(item.name for item in target.parent.iterdir())
+    judge = boundary_module._write_target
     calls = []
 
-    def changed(chosen, *args, **kwargs):
-        if Path(chosen) == path:
-            calls.append(chosen)
-            alias(path, victim, kind)
-        return open_file(chosen, *args, **kwargs)
+    def retargeted(chosen, owner):
+        calls.append(chosen)
+        if len(calls) == 2:
+            alias(path, victim, "symlink")
+        return judge(chosen, owner)
 
-    class Observed:
-        def __init__(self, stream):
-            self.stream = stream
+    monkeypatch.setattr(boundary_module, "_write_target", retargeted)
+    more_findings(project)
+    capsys.readouterr()
+    assert command(project) == 2
+    assert len(calls) == 2, "probe never reached the second judgement"
+    assert (target.read_bytes(), victim.read_bytes()) == before
+    assert sorted(item.name for item in target.parent.iterdir()) == names
 
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *args):
-            return self.stream.__exit__(*args)
-
-        def fileno(self):
-            return self.stream.fileno()
-
-        def read(self):
-            pytest.fail("read consumed another owner's inode after replacement")
-
-    monkeypatch.setattr(os, "open", changed)
-    monkeypatch.setattr(os, "fdopen", lambda *args, **kwargs: Observed(fdopen(*args, **kwargs)))
-    assert command(project, flag="--prune") == 2
-    assert len(calls) == 1, "probe never reached the guarded read"
-    assert victim.read_bytes() == before
-    assert str(path) in capsys.readouterr().err
+def test_a_damaged_plain_ratchet_is_still_re_recordable(project):
+    path = selected(project)
+    path.write_bytes(b"damaged\n")
+    assert command(project) == 0
+    assert findings(path) == [2]
 
 
 @pytest.mark.parametrize("flag", ["--record", "--prune"])
@@ -231,7 +256,7 @@ def test_selected_writer_remains_independent_of_unrelated_damaged_artifacts(proj
     assert list(data["findings"].values()) == [2]
 
 
-def test_the_configured_project_root_can_resolve_without_blessing_managed_aliases(project):
+def test_the_configured_project_root_can_resolve_through_a_link(project):
     link = project.parent / f"{project.name}-root-alias"
     link.symlink_to(project, target_is_directory=True)
     path, victim = selected(project), other(project)
@@ -244,46 +269,14 @@ def test_the_configured_project_root_can_resolve_without_blessing_managed_aliase
     assert (path.read_bytes(), victim.read_bytes()) == before
 
 
-@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
-def test_alias_injected_at_atomic_commit_never_modifies_the_other_inode(
-    project, monkeypatch, kind,
-):
-    victim, path = other(project), selected(project)
-    before = victim.read_bytes()
-    write(project / "pkg/m.py", "import private_layer\n" * 3)
-    replace_file = os.replace
-    calls = []
-
-    def injected(source, destination, *args, **kwargs):
-        calls.append((source, destination))
-        alias(path, victim, kind)
-        return replace_file(source, destination, *args, **kwargs)
-
-    monkeypatch.setattr(os, "replace", injected)
-    assert command(project) == 0
-    assert len(calls) == 1, "probe never reached the atomic commit"
-    assert victim.read_bytes() == before
-    assert not path.is_symlink()
-    assert path.stat().st_nlink == 1
-    assert not path.samefile(victim)
-    data = yapyon.loads_record(path.read_text())
-    assert data["owner"] == "layer"
-    assert list(data["findings"].values()) == [3]
-
-
 @pytest.mark.parametrize("fresh", [False, True], ids=["replace", "create"])
-def test_regular_file_writes_remain_portable_without_optional_os_capabilities(
-    project, monkeypatch, fresh,
-):
+def test_regular_file_writes_record_and_prune_in_place(project, fresh):
     path, victim = selected(project), other(project)
     before = victim.read_bytes()
     original = yapyon.loads_record(path.read_text())
     if fresh:
         path.unlink()
-    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
-    monkeypatch.delattr(os, "O_DIRECTORY", raising=False)
-    monkeypatch.setattr(os, "supports_dir_fd", set())
-    write(project / "pkg/m.py", "import private_layer\n" * 3)
+    more_findings(project)
     assert command(project) == 0
     recorded = yapyon.loads_record(path.read_text())
     assert list(recorded["findings"].values()) == [3]
@@ -296,25 +289,6 @@ def test_regular_file_writes_remain_portable_without_optional_os_capabilities(
     assert pruned["rule"] == original["rule"]
     assert pruned["until"] == original["until"]
     assert victim.read_bytes() == before
-
-
-def test_regular_prune_remains_portable_when_opened_identity_is_unavailable(
-    project, monkeypatch,
-):
-    path, victim = selected(project), other(project)
-    before = path.read_bytes(), victim.read_bytes()
-    fstat = os.fstat
-
-    def unidentified(descriptor):
-        state = fstat(descriptor)
-        return SimpleNamespace(st_mode=state.st_mode, st_nlink=state.st_nlink,
-                               st_dev=0, st_ino=0)
-
-    module_os = SimpleNamespace(**vars(os))
-    module_os.fstat = unidentified
-    monkeypatch.setattr(boundary_module, "os", module_os)
-    assert command(project, flag="--prune") == 0
-    assert (path.read_bytes(), victim.read_bytes()) == before
 
 
 def test_valid_long_rule_names_do_not_overflow_the_internal_temporary_name(project):
@@ -354,20 +328,32 @@ def test_failed_atomic_commit_preserves_both_owners_and_removes_temporary_files(
     assert sorted(item.name for item in path.parent.iterdir()) == names
 
 
-@pytest.mark.parametrize("kind", ["symlink", "hardlink", "dangling-symlink"])
-def test_exclusive_conversion_keeps_its_existing_alias_refusal(project, kind):
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+def test_exclusive_conversion_never_replaces_an_existing_destination(project, kind):
     canonical = selected(project)
     raw = yapyon.loads_record(canonical.read_text())
     source = project / LEGACY_RATCHET_DIRECTORY / "layer.json"
     write(source, json.dumps(raw))
     canonical.unlink()
     victim = other(project)
-    if kind == "dangling-symlink":
-        victim.unlink()
-    before = source.read_bytes(), victim.read_bytes() if victim.exists() else None
+    before = source.read_bytes(), victim.read_bytes()
     alias(canonical, victim, kind)
     with pytest.raises(BoundaryError):
         migrate_artifact(source, canonical)
-    assert (source.read_bytes(), victim.read_bytes() if victim.exists() else None) == before
-    if kind != "hardlink":
-        assert canonical.is_symlink()
+    assert (source.read_bytes(), victim.read_bytes()) == before
+
+
+def test_exclusive_conversion_through_a_dangling_link_lands_at_its_target(project):
+    canonical = selected(project)
+    raw = yapyon.loads_record(canonical.read_text())
+    source = project / LEGACY_RATCHET_DIRECTORY / "layer.json"
+    write(source, json.dumps(raw))
+    canonical.unlink()
+    target = project / "shared" / "layer.yap"
+    target.parent.mkdir()
+    alias(canonical, target, "symlink")
+    before = source.read_bytes()
+    migrate_artifact(source, canonical)
+    assert canonical.is_symlink()
+    assert yapyon.loads_record(target.read_text()) == raw
+    assert source.read_bytes() == before

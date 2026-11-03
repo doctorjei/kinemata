@@ -66,11 +66,14 @@ What an existing config sees on upgrading:
 
 **Fixed**
 
-- **Selected boundary writers refuse aliased evidence and replace private files atomically.**
-  Symbolic links, dangling links, shared hardlinks and aliased managed parents can no longer
-  redirect a selected record/prune into another owner's file. Ordinary regular-file writes
-  remain portable, and selected operations still do not inventory unrelated owners. Dates,
-  counts, finding/rule fingerprints and the explicit legacy-conversion contract are unchanged.
+- **Selected boundary writers can no longer overwrite another file through a link.** A write
+  used to truncate whatever the ratchet path pointed at. It now prepares a complete file and
+  atomically replaces the destination. Links are still honored: a symbolic link (or linked
+  parent directory) is followed when its target is this rule's ratchet or does not exist yet,
+  and refused when the target is another owner's ratchet or not a ratchet at all. A hardlinked
+  ratchet diverges on write; the other name keeps its old content. Selected operations still do
+  not inventory unrelated owners. Dates, counts, finding/rule fingerprints and the explicit
+  legacy-conversion contract are unchanged.
 - **Baseline ownership refusals remain configuration errors, including in pytest sessions.**
   Duplicate canonical/legacy owners identify the configuration supplying the project section
   instead of escaping the interposition plugin as a pytest internal error. Baseline contents
