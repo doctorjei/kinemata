@@ -37,6 +37,7 @@ will.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -2143,6 +2144,114 @@ def cmd_context(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_census(args: argparse.Namespace) -> int:
+    """Judge every deferred ``[[interpose]]`` funnel over the rows all processes recorded.
+
+    **The verdict a sharded suite could not reach inside any one process.** A
+    funnel declaring ``defer`` records raw rows from each process; this reads
+    them all, merges them, runs the funnel's ``finalize`` over the union and
+    judges the result -- so one process per test file and one process for the
+    whole suite give the same answer.
+
+    Refuses (exit 2) when nothing is deferred, when a record mixes runs and no
+    ``--run`` picks one, or when the record cannot be read. Fails (exit 1) on a
+    finding, or on a recorded funnel line saying a process was blocked or faulted.
+    """
+    from .interpose import (
+        FUNNEL_ROW,
+        OBSERVATION_ROW,
+        Census,
+        Observation,
+        Session,
+    )
+    from .targets import resolve
+
+    settings = _settings(args)
+    deferred = [funnel for funnel in settings.funnels if funnel.defer]
+    if not deferred:
+        raise ConfigError(
+            "no [[interpose]] declares defer = true, so no verdict is waiting "
+            "here. Declare one, or read the session's own summary."
+        )
+    registries = {item.name: item for item in settings.registries}
+    watches = []
+    problems: list[str] = []
+    for funnel in deferred:
+        record = Path(funnel.record)
+        if not record.is_absolute():
+            record = settings.root / record
+        try:
+            lines = record.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise ConfigError(
+                f"{funnel.target}: cannot read its record {record}: {exc}. Run "
+                "the suite first; the record is written by the pytest plugin."
+            ) from None
+        rows = []
+        for number, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"{record}:{number}: not a recorded row ({exc})") from None
+            if (row.get("registry"), row.get("target")) == (funnel.registry, funnel.target):
+                rows.append(row)
+        runs = sorted({str(row.get("run", "")) for row in rows})
+        if args.run is not None:
+            rows = [row for row in rows if str(row.get("run", "")) == args.run]
+        elif len(runs) > 1:
+            raise ConfigError(
+                f"{record} holds rows from {len(runs)} runs ({', '.join(map(repr, runs))}). "
+                "Pick one with --run, or empty the record before each run."
+            )
+        heads = [row for row in rows if row.get("record") == FUNNEL_ROW]
+        if not heads:
+            problems.append(
+                f"{funnel.target}: {record} holds no row from this funnel, so no "
+                "process recorded it"
+            )
+        for head in heads:
+            if head.get("blocked"):
+                problems.append(f"{funnel.target}: a process was blocked: {head['blocked']}")
+            for fault in head.get("errors", []):
+                problems.append(f"{funnel.target}: a process faulted: {fault}")
+        census = Census(funnel, registries[funnel.registry], lambda crossing: None)
+        census.crossings = sum(int(head.get("crossings", 0)) for head in heads)
+        if funnel.finalize:
+            try:
+                census.relabel = resolve(funnel.finalize).value
+            except Exception as exc:
+                problems.append(f"{funnel.target}: finalize {funnel.finalize!r}: {exc}")
+        census.restore(
+            Observation(
+                identifier=str(row["identifier"]),
+                site=str(row.get("site", "")),
+                count=int(row.get("count", 1)),
+                excused=bool(row.get("excused", False)),
+            )
+            for row in rows
+            if row.get("record") == OBSERVATION_ROW
+        )
+        census.finalize()
+        watch = census.watch()
+        watches.append(replace(watch, deferred=False))
+    session = Session(watches=tuple(watches))
+    for line in session.lines():
+        print(line)
+    for line in problems:
+        print(f"  ERROR: {line}", file=sys.stderr)
+    if session.failed or problems:
+        if session.findings:
+            print(
+                f"\nFAIL: {len(session.findings)} identifier(s) written that nothing "
+                "declares, judged over every recorded process.",
+                file=sys.stderr,
+            )
+        return 1
+    return 0
+
+
 def cmd_stamp(args: argparse.Namespace) -> int:
     """Mint a citation stamp, or read one back.
 
@@ -3206,6 +3315,13 @@ def build_parser() -> argparse.ArgumentParser:
     bnd.add_argument("--prune", action="store_true",
                      help="drop this rule's ratchet findings no longer present")
     bnd.set_defaults(func=cmd_boundary)
+
+    cen = sub.add_parser("census", parents=[common],
+                         help="gate: deferred [[interpose]] funnels, judged over "
+                              "every process's recorded rows")
+    cen.add_argument("--run", metavar="ID",
+                     help="judge only rows recorded under this KINEMATA_RUN_ID")
+    cen.set_defaults(func=cmd_census)
 
     ctx = sub.add_parser("context", parents=[common],
                          help="gate: what a session loads, against its ceiling")

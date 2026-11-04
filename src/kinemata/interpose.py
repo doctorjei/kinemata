@@ -100,6 +100,12 @@ class Funnel:
     record: str = ""
     #: A session-end relabel, empty when there is none. See :meth:`Census.finalize`.
     finalize: str = ""
+    #: Judge this funnel after every process has finished, not in each one. The
+    #: process records raw rows and leaves the verdict to ``kinemata census``,
+    #: because a suite run as one process per file would otherwise finalize one
+    #: file's writes locally and the whole suite's in a single-process CI run --
+    #: two verdicts for one suite. Requires ``record``.
+    defer: bool = False
 
 
 @dataclass
@@ -153,9 +159,15 @@ class Watch:
     #: means some crossings went unrecorded, so the check has holes in it and
     #: nothing else would say so.
     errors: tuple[str, ...] = ()
+    #: The verdict on this funnel's identifiers belongs to ``kinemata census``.
+    #: Blocked funnels and collector faults still fail the process: they are
+    #: facts about this process, and the record could not carry them otherwise.
+    deferred: bool = False
 
     @property
     def findings(self) -> tuple[Observation, ...]:
+        if self.deferred:
+            return ()
         return tuple(item for item in self.observations if item.finding)
 
     @property
@@ -443,7 +455,30 @@ class Census:
                 sorted(self._rows.values(), key=lambda row: (-row.count, row.identifier))
             ),
             errors=tuple(self._errors),
+            deferred=self.funnel.defer,
         )
+
+    def restore(self, observations: Iterable[Observation]) -> None:
+        """Load rows recorded elsewhere, so :meth:`finalize` can judge their union.
+
+        Merged as :meth:`drain` merges: counts add, ``excused`` folds with
+        ``and`` across processes exactly as it does across tests, and the first
+        site is kept. ``declared`` is asked again here, of the registry as it is
+        now, rather than trusted from the row.
+        """
+        for item in observations:
+            row = self._rows.get(item.identifier)
+            if row is None:
+                self._rows[item.identifier] = Observation(
+                    identifier=item.identifier,
+                    site=item.site,
+                    count=item.count,
+                    declared=self._declared(item.identifier),
+                    excused=item.excused,
+                )
+                continue
+            row.count += item.count
+            row.excused = row.excused and item.excused
 
     @property
     def exercised(self) -> frozenset[str]:
@@ -460,6 +495,12 @@ class Census:
 FUNNEL_ROW = "funnel"
 OBSERVATION_ROW = "observation"
 
+#: Which run a recorded row belongs to, from the environment, empty when unset.
+#: A record is appended and never truncated, so without a boundary a later run
+#: would union an earlier one's writes; a sharding runner sets this once in the
+#: parent and every process inherits it.
+RUN_VARIABLE = "KINEMATA_RUN_ID"
+
 
 def rows(
     watch: Watch, session: str, argv: Sequence[str]
@@ -473,8 +514,10 @@ def rows(
     container is adjudicable only against what was written under it -- and the
     general one survives the narrowing.
     """
+    run = os.environ.get(RUN_VARIABLE, "")
     head: dict[str, Any] = {
         "record": FUNNEL_ROW,
+        "run": run,
         "session": session,
         "argv": list(argv),
         "registry": watch.registry,
@@ -486,6 +529,7 @@ def rows(
     return [head] + [
         {
             "record": OBSERVATION_ROW,
+            "run": run,
             "session": session,
             "registry": watch.registry,
             "target": watch.target,
@@ -621,6 +665,11 @@ class Session:
                 out.append(
                     "  nothing crossed this funnel, so this run says nothing "
                     "about it"
+                )
+            if watch.deferred:
+                out.append(
+                    f"  deferred: {len(watch.observations)} identifier(s) recorded; "
+                    "`kinemata census` judges them once every process has finished"
                 )
             for item in watch.findings:
                 out.append(f"  {item}")

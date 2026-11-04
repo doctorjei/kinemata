@@ -783,6 +783,110 @@ def test_finalize_decides_a_union_across_tests_in_a_real_session(pytester):
     assert result.ret == 0, result.stdout.str()
 
 
+# -- defer: one verdict however the suite is split into processes -------------
+
+
+STRUCTURE = """
+def structure(seen):
+    return {k: k + ".*" for k in seen if any(o.startswith(k + ".") for o in seen)}
+"""
+
+
+def sharded_project(pytester, *, finalize=True):
+    """Parent written in one test file, child in another: a union across processes."""
+    make_project(pytester, "")
+    module = pytester.path / "projectmod.py"
+    module.write_text(module.read_text().replace(
+        'DECLARED = ("app.name",)', 'DECLARED = ("app.box.*", "app.box.name")'
+    ) + STRUCTURE)
+    config = pytester.path / "kinemata.toml"
+    config.write_text(
+        config.read_text()
+        + 'record = "census.jsonl"\ndefer = true\n'
+        + ('finalize = "projectmod:structure"\n' if finalize else "")
+    )
+    pytester.makepyfile(
+        test_parent="import projectmod\n\ndef test_parent():\n"
+                    "    projectmod.Store().set('app.box', 1)\n",
+        test_child="import projectmod\n\ndef test_child():\n"
+                   "    projectmod.Store().set('app.box.name', 1)\n",
+    )
+    (pytester.path / "test_it.py").unlink()
+    return config
+
+
+def census_of(config, *extra):
+    from kinemata.cli import main
+
+    return main(["census", "--config", str(config), *extra])
+
+
+def test_one_process_per_file_and_one_process_agree(pytester, monkeypatch):
+    """kanibako's runner: one pytest process per file; their CI: one for the suite."""
+    monkeypatch.delenv("KINEMATA_RUN_ID", raising=False)
+    config = sharded_project(pytester)
+    # The hole: finalized inside the process, the parent's file alone fails.
+    undeferred = config.read_text()
+    config.write_text(undeferred.replace("defer = true\n", ""))
+    assert pytester.runpytest_subprocess("test_parent.py").ret == 1
+    config.write_text(undeferred)
+    (pytester.path / "census.jsonl").unlink()
+    # Each process alone would judge `app.box` without its child; deferred, neither fails.
+    assert pytester.runpytest_subprocess("test_parent.py").ret == 0
+    assert pytester.runpytest_subprocess("test_child.py").ret == 0
+    assert census_of(config) == 0
+
+    (pytester.path / "census.jsonl").unlink()
+    assert pytester.runpytest_subprocess().ret == 0
+    assert census_of(config) == 0
+
+
+def test_the_census_still_fails_what_the_union_does_not_settle(pytester, monkeypatch, capsys):
+    monkeypatch.delenv("KINEMATA_RUN_ID", raising=False)
+    config = sharded_project(pytester, finalize=False)
+    assert pytester.runpytest_subprocess("test_parent.py").ret == 0
+    assert pytester.runpytest_subprocess("test_child.py").ret == 0
+    assert census_of(config) == 1
+    assert "app.box: written, declared by nothing" in capsys.readouterr().out
+
+
+def test_a_record_mixing_runs_is_refused_unless_one_is_picked(pytester, monkeypatch):
+    config = sharded_project(pytester)
+    monkeypatch.setenv("KINEMATA_RUN_ID", "first")
+    assert pytester.runpytest_subprocess("test_parent.py").ret == 0
+    monkeypatch.setenv("KINEMATA_RUN_ID", "second")
+    assert pytester.runpytest_subprocess("test_parent.py").ret == 0
+    assert pytester.runpytest_subprocess("test_child.py").ret == 0
+    assert census_of(config) == 2
+    assert census_of(config, "--run", "second") == 0
+    # The first run alone never wrote the child, so it does not settle.
+    assert census_of(config, "--run", "first") == 1
+
+
+def test_census_refuses_when_nothing_is_deferred(tmp_path):
+    from kinemata.cli import main
+
+    assert main(["census", "--config", str(write_config(tmp_path, GOOD))]) == 2
+
+
+def test_defer_needs_a_record(tmp_path):
+    with pytest.raises(ConfigError, match="declares no record"):
+        load(write_config(tmp_path, GOOD + "defer = true\n"))
+
+
+def test_a_deferred_watch_reports_but_does_not_fail(module):
+    funnel = Funnel(registry="keyspace", target="projectmod:Store.set",
+                    identify="projectmod:key_of", record="r.jsonl", defer=True)
+    watcher = Census(funnel, Keys(), module.key_of)
+    watcher.install()
+    Store().set("app.undeclared", 1)
+    watcher.drain()
+    watcher.uninstall()
+    watch = watcher.watch()
+    assert not watch.failed and not watch.findings
+    assert any("deferred: 1 identifier" in line for line in Session(watches=(watch,)).lines())
+
+
 # -- the durable record -------------------------------------------------------
 
 

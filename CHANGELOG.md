@@ -18,6 +18,10 @@ carries the decision. A changelog repeating either becomes a second carrier and 
   drop one); relabeled rows are judged again and merged where they meet. It is for a rule that
   needs the whole run in view — a path is structure when anything under it was written in any
   test — which a per-test drain could only decide in a way that depended on test order.
+- **`[[interpose]] defer` and `kinemata census` give one verdict however a suite is split into
+  processes.** A deferred funnel records each process's raw rows and leaves the judgement to
+  `kinemata census`, which merges every process's rows, applies `finalize` to the union and gates.
+  Rows carry `KINEMATA_RUN_ID` so a record holding several runs is refused rather than unioned.
 - **A spelling list can flag a word with no replacement.** `basically: ""` reports every use of
   the word under its own name. An empty replacement used to load as an entry named `""`, so every
   such word was reported as one unlabeled group. A word cannot be both flagged and another

@@ -342,6 +342,12 @@ gate:
   - command: "kinemata probe"
     note: "what the code accepts and refuses; refuses here, and the step pins it"
 
+# The same shape again: `census` judges deferred [[interpose]] funnels, and
+# kinemata has no write funnel of its own, so nothing declares one and the
+# command refuses.
+  - command: "kinemata census"
+    note: "deferred interpose funnels across processes; refuses here, and the step pins it"
+
   - command: "kinemata boundary"
     note: "AST import layers and resolved call homes"
 

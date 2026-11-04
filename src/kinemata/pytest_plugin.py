@@ -184,7 +184,10 @@ def _finish() -> Session:
         census.uninstall()
         # After the unpatch: the relabel is the project's own code, and the
         # class is put back before anything of theirs runs at the end.
-        census.finalize()
+        # A deferred funnel records what `identify` returned and leaves the
+        # union -- and so the relabel -- to `kinemata census`.
+        if not census.funnel.defer:
+            census.finalize()
         watch = census.watch()
         watches.append(watch)
         declared_records.append((census.funnel.record, watch))

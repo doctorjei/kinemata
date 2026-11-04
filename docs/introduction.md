@@ -660,6 +660,9 @@ finalize = "mypkg.census:structure"  # optional: once, at session end, every
                                   # change, for a rule that needs the whole run
                                   # in view (a path is structure if anything
                                   # under it was written in any test)
+defer    = true                   # optional, needs `record`: no process judges
+                                  # this funnel; `kinemata census` judges every
+                                  # process's rows together once they finish
 
 # What the project's code must ACCEPT and REFUSE. The only check that calls the
 # project's own code. `cases` is the project's -- only it knows what its
@@ -958,6 +961,7 @@ does not want this.
 | `kinemata parity` | membership gate, ratcheted — what a registry declares, against the set an oracle says the code produces. Both directions: produced and declared by nothing, declared and produced by nothing. With `field`, **also** each entry's declared value against what the oracle prints for it | a disagreement in any of the three directions that the baseline does not already accept, an oracle that could not answer, or a declared value no oracle could be expected to print. Refuses outright (exit 2) if no `[[parity]]` is declared |
 | `kinemata shape` | declaration gate, ratcheted — the one check whose subject is a declaration rather than the code, so it reads no tree and takes no path. A rule is a **guard** and a **claim**, and either may be a predicate the project names | a rule an entry does not satisfy that the baseline does not already accept, a rule that could not be evaluated, or **a rule that examined no entry at all**. Refuses outright (exit 2) if no `[[shape]]` is declared |
 | `kinemata probe` | behavior gate, ratcheted — a declared corpus of inputs against what the project's code **accepts and refuses**. The one check that calls the project's own code; it reads no tree and takes no path, because the corpus comes from the project, and no `-r`, because a probe belongs to no registry — `baseline -r` runs none | a case the code answers otherwise that the baseline does not already accept, a probe that could not be evaluated, or **a corpus carrying only one polarity**. Refuses outright (exit 2) if no `[[probe]]` is declared, or under `-r` |
+| `kinemata census` | gate for deferred `[[interpose]]` funnels: every process's recorded rows merged, `finalize` applied to the union, then judged | an identifier nothing declares, or a recorded funnel line saying a process was blocked or faulted. **Refuses (exit 2)** when nothing is deferred, a record mixes runs without `--run`, or a record cannot be read |
 | `kinemata boundary` | AST import-layer and resolved call-home gate; an optional ratchet belongs to the one named rule rather than to `baseline` | a policy violation not accepted by its valid sidecar, a blocked or vacuous scan, or an orphaned, expired, malformed, wrong-owner, or **changed-rule** sidecar. Calls whose receiver cannot be followed are **counted** (`unjudged:`) rather than failed — the writer still refuses on them. Refuses outright (exit 2) if no `[[boundary]]` is declared |
 | `kinemata context` | session-load gate | measured bytes exceed `budget` |
 | `kinemata baseline` | shows accepted findings; `--record --until`, `--prune`; `-r NAME` writes that registry's part alone | — |
@@ -1132,8 +1136,16 @@ identifier, or `None` to drop the row — and every row it relabels is judged ag
 onto one identifier merge, staying a finding unless every write was excused. Markers keep naming
 what `identify` returned. **An answer that raises or is malformed relabels nothing and fails the
 run**, because half-applied it would judge some rows under the rule and the rest without it.
-⚑ **The union is of what this run saw**: a single test, or one process of a sharded suite,
-finalizes its own writes, and `record` carries the relabeled rows.
+⚑ **The union is of what one process saw — unless the funnel declares `defer`.** A suite run as
+one pytest process per file would otherwise finalize one file's writes locally and the whole
+suite's in a single-process CI run: two verdicts for one suite. With `defer = true` (and a
+`record`), each process records its raw rows and fails only on what is a fact about itself — a
+blocked funnel, a collector fault, a stale marker — and **`kinemata census`**, run after every
+process has finished, merges the rows, applies `finalize` to the union and judges it. One process
+or forty, the verdict is the same. A record is appended and never truncated, so each row carries
+`KINEMATA_RUN_ID` from the environment; set it once in the runner, or empty the record before each
+run, and `census` refuses a record mixing runs unless `--run` picks one. `census` imports the
+registry and `finalize` the way the plugin does, so the project must be importable where it runs.
 
 A test that means to write an undeclared identifier says so, and the declaration is not an
 exemption:
@@ -2328,11 +2340,13 @@ down, and the two shapes at the end are the findings that matter most.
   order — and **at drain it still does**: an extractor whose state outlives a test gives the same
   two writes different answers in different orders, measured both ways, and nothing can detect it
   because `identify` is the project's code. `finalize` removes the *order* by deciding after the
-  last test. ⚑ **What it cannot remove is the dependence on which tests ran**: a run of one test,
-  or one process of a sharded suite, judges the union of what it saw, so its verdict on `a.b` can
-  differ from the full suite's. That is the rule's own nature, not an instrument gap — the project
-  that asked decides over its full suite for the same reason — and it is stated here rather than
-  checked.
+  last test. ⚑ **Process topology is handled by `defer`** (2026-11-04, the adopting project's
+  report): their runner is one process per file and their CI one process for the suite, so an
+  in-process `finalize` gave the two different verdicts. A deferred funnel is judged by `kinemata
+  census` over every process's rows. ⚑ **What remains is the dependence on which tests ran**: run
+  one test file and the union is that file's writes, so its verdict on `a.b` can differ from the
+  full suite's. That is the rule's own nature — the project that asked decides over its full suite
+  for the same reason — and it is stated here rather than checked.
   ⚑ **Marked `accepted` rather than `boundary` on 2026-09-13**, the day before it closed. An adopting
   project asked directly whether an execution-time mechanism was ever coming, and the answer was that
   one **can certainly be added** (user, 2026-09-13). **The mark this entry carried before that said

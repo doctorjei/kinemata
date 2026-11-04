@@ -919,7 +919,9 @@ PARITY_KEYS = frozenset(
     }
 )
 SHAPE_KEYS = frozenset({"registry", "rule"})
-INTERPOSE_KEYS = frozenset({"registry", "target", "identify", "record", "finalize"})
+INTERPOSE_KEYS = frozenset(
+    {"registry", "target", "identify", "record", "finalize", "defer"}
+)
 #: What a ``[[probe]]`` may declare. ``refusal`` and ``accepted`` belong to one
 #: outcome mode each and are refused under the other, so the table is checked
 #: twice: once for a key that means nothing anywhere, once for one that means
@@ -2748,6 +2750,18 @@ def _build_parities(
     return tuple(built)
 
 
+def _deferred(spec: dict[str, Any], where: str) -> bool:
+    """``defer``, which needs ``record``: the record is where the verdict waits."""
+    defer = _flag(spec, "defer", where)
+    if defer and not spec.get("record"):
+        raise ConfigError(
+            f"{where} defers its verdict but declares no record. The processes "
+            "append their rows to `record` and `kinemata census` judges them "
+            "there; without one there is nothing to judge."
+        )
+    return defer
+
+
 def _build_funnels(
     declarations: list[dict[str, Any]], path: Path, registries: list[str]
 ) -> tuple[Funnel, ...]:
@@ -2812,6 +2826,7 @@ def _build_funnels(
                 identify=spec["identify"],
                 record=_text(spec.get("record", ""), f"{path}: [[interpose]] {index} record"),
                 finalize=spec.get("finalize", ""),
+                defer=_deferred(spec, f"{path}: [[interpose]] {index}"),
             )
         )
     return tuple(built)

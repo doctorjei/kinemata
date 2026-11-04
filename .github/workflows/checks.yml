@@ -229,3 +229,16 @@ jobs:
             echo "should now run it and expect 0." >&2
             exit 1
           fi
+
+      - name: census refuses, this repository deferring no funnel
+        run: |
+          set +e
+          kinemata census
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "kinemata census exited $status; expected 2." >&2
+            echo "This repository declares no deferred [[interpose]], so a" >&2
+            echo "refusal is the claim being pinned." >&2
+            exit 1
+          fi
