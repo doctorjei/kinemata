@@ -1173,7 +1173,11 @@ def cmd_shape(args: argparse.Namespace) -> int:
         if id(hit) not in exempt:
             live.setdefault(item.registry, []).append(item)
 
-    failed = 0
+    # Counted apart, because they are different units: one rule can produce
+    # many violations, and the line used to call every violation a rule.
+    violations = 0
+    violated: set[tuple[str, str]] = set()
+    unjudged = 0
     for result in results:
         shown = live.get(result.registry, [])
         entries = max((item.examined for item in result.judged), default=0)
@@ -1192,17 +1196,18 @@ def cmd_shape(args: argparse.Namespace) -> int:
         print(f"# {result.registry}")
         for item in result.blocked:
             print(f"  BLOCKED {item.rule.name!r}: {item.blocked}", file=sys.stderr)
-            failed += 1
+            unjudged += 1
         for item in result.vacuous:
             print(
                 f"  VACUOUS {item.rule.name!r}: examined no entry, so it "
                 "checked nothing",
                 file=sys.stderr,
             )
-            failed += 1
+            unjudged += 1
         for item in shown:
             print(f"  {item}")
-        failed += len(shown)
+            violated.add((item.registry, item.rule))
+        violations += len(shown)
 
     if split.accepted and not args.quiet:
         until = f", {baseline.dates()}" if baseline.scopes else ""
@@ -1216,9 +1221,16 @@ def cmd_shape(args: argparse.Namespace) -> int:
         coverage_of.owned_by("shape", args.registry, skip=blocked),
     )
 
-    if failed:
+    failed = violations + unjudged
+    if violations:
         print(
-            f"\nFAIL: {failed} rule(s) a declaration does not satisfy.",
+            f"\nFAIL: {violations} violation(s) of {len(violated)} rule(s) a "
+            "declaration does not satisfy.",
+            file=sys.stderr,
+        )
+    if unjudged:
+        print(
+            f"FAIL: {unjudged} rule(s) could not judge (blocked or vacuous).",
             file=sys.stderr,
         )
     unattested = _report_attested(split, args, settings)

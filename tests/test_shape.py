@@ -756,7 +756,10 @@ def test_a_violation_gates(tmp_path, capsys):
         present = "role"
         """)
     assert main(["shape", "--config", str(project / "kinemata.toml")]) == 1
-    assert "2 rule(s) a declaration does not satisfy" in capsys.readouterr().err
+    # One rule, two entries failing it: two violations, not two rules.
+    assert "2 violation(s) of 1 rule(s) a declaration does not satisfy" in (
+        capsys.readouterr().err
+    )
 
 
 def test_a_vacuous_rule_gates_and_is_named_as_vacuous(tmp_path, capsys):
@@ -769,6 +772,23 @@ def test_a_vacuous_rule_gates_and_is_named_as_vacuous(tmp_path, capsys):
     assert main(["shape", "--config", str(project / "kinemata.toml")]) == 1
     err = capsys.readouterr().err
     assert "VACUOUS 'a rule nothing selects'" in err
+    # A rule that judged nothing is not a violation, and the summary says which it was.
+    assert "1 rule(s) could not judge" in err
+    assert "violation(s)" not in err
+
+
+def test_the_summary_counts_violations_and_rules_apart(tmp_path, capsys):
+    project = declare(tmp_path, """
+        [[shape.rule]]
+        name = "every row declares a role"
+        present = "role"
+
+        [[shape.rule]]
+        name = "every row declares an owner"
+        present = "owner"
+        """)
+    assert main(["shape", "--config", str(project / "kinemata.toml")]) == 1
+    assert "4 violation(s) of 2 rule(s)" in capsys.readouterr().err
 
 
 def test_the_baseline_accepts_a_violation_and_the_gate_passes(tmp_path, capsys):

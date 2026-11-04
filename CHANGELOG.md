@@ -89,6 +89,10 @@ What an existing config sees on upgrading:
 
 **Fixed**
 
+- **`kinemata shape`'s failure line counts violations and rules separately.** It added one per
+  violation and called the total "rule(s)", so two entries failing one rule printed "2 rule(s)".
+  It now prints `N violation(s) of M rule(s)`, and a blocked or vacuous rule is reported on its own
+  line as a rule that could not judge.
 - **Selected boundary writers can no longer overwrite another file through a link.** A write
   used to truncate whatever the ratchet path pointed at. It now prepares a complete file and
   atomically replaces the destination. Links are still honored: a symbolic link (or linked
