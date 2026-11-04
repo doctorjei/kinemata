@@ -215,6 +215,10 @@ kinemata probe       # the gate, for what the project's own code accepts and
                      # corpus carrying only one polarity, which a callable that
                      # refuses everything would satisfy. Refuses without a
                      # [[probe]], and under -r: a probe has no registry.
+kinemata census      # the gate for [[interpose]] funnels declaring defer: every
+                     # test process's recorded rows judged together, so one
+                     # process per file and one for the suite agree. Refuses
+                     # without one.
 kinemata boundary    # the AST gate for declared import layers and resolved call
                      # homes. Its optional ratchets are owned per rule, never by
                      # the project-wide baseline.
