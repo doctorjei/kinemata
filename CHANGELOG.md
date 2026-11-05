@@ -22,6 +22,12 @@ carries the decision. A changelog repeating either becomes a second carrier and 
   processes.** A deferred funnel records each process's raw rows and leaves the judgement to
   `kinemata census`, which merges every process's rows, applies `finalize` to the union and gates.
   Rows carry `KINEMATA_RUN_ID` so a record holding several runs is refused rather than unioned.
+- **A `[[boundary]]` rule can select findings by enclosing function or class.** `scope_only` and
+  `scope_exclude` name scopes like `parse_json_text` or `Codec.parse`, matched by whole dotted
+  segment, with the innermost naming entry deciding for nested functions and `<module>` naming
+  top-level sites. An entry naming no scope where the rule's calls occur fails the gate, so a
+  renamed function cannot slide out from under a rule. Both fields join the rule fingerprint
+  when declared; existing ratchets keep their fingerprints.
 - **A spelling list can flag a word with no replacement.** `basically: ""` reports every use of
   the word under its own name. An empty replacement used to load as an entry named `""`, so every
   such word was reported as one unlabeled group. A word cannot be both flagged and another

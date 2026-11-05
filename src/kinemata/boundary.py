@@ -15,7 +15,7 @@ import json
 import re
 import tempfile
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -65,9 +65,24 @@ class Boundary:
     homes: tuple[str, ...] = ()
     type_checking: Literal["include", "ignore"] = "include"
     ratchet: Ratchet | None = None
+    #: Enclosing scopes that narrow which findings the rule reports, applied
+    #: after file selection and the kind's own match. :func:`scope_verdict`
+    #: carries the matching and nesting rule.
+    scope_only: tuple[str, ...] = ()
+    scope_exclude: tuple[str, ...] = ()
+
+    @property
+    def scoped(self) -> bool:
+        return bool(self.scope_only or self.scope_exclude)
 
     def semantic_fingerprint(self) -> str:
-        """Fingerprint the policy, never its accepted findings or expiry."""
+        """Fingerprint the policy, never its accepted findings or expiry.
+
+        The scope fields join **only when declared**, so a rule that names no
+        scope keeps the fingerprint it had before they existed and every
+        recorded ratchet still validates after an upgrade. A declared one is in
+        it, so editing a scope list is refused the way narrowing ``only`` is.
+        """
         declared = {
             "name": self.name,
             "kind": self.kind,
@@ -79,6 +94,10 @@ class Boundary:
             "homes": self.homes,
             "type_checking": self.type_checking,
         }
+        if self.scope_only:
+            declared["scope_only"] = self.scope_only
+        if self.scope_exclude:
+            declared["scope_exclude"] = self.scope_exclude
         return _fingerprint(declared)
 
     def artifact_path(self, root: Path) -> Path:
@@ -145,6 +164,9 @@ class Finding:
     subject: str
     detail: str
     scope: str = MODULE_SCOPE
+    #: The scope entry that kept this finding, for display only: never part of
+    #: :attr:`fingerprint`, so declaring a scope list re-keys no record.
+    selected_by: str | None = field(default=None, compare=False)
 
     @property
     def fingerprint(self) -> str:
@@ -183,6 +205,9 @@ class BoundaryResult:
     unsupported: tuple[Unsupported, ...] = ()
     blocked: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    #: ``(field, entry)`` for each declared scope entry naming no scope where
+    #: this rule's imports or calls occur -- a renamed or deleted function.
+    inert_scopes: tuple[tuple[str, str], ...] = ()
 
     @property
     def vacuous(self) -> bool:
@@ -211,8 +236,12 @@ class BoundaryResult:
         count theirs -- the coverage is partial and the number is on every run --
         while the writer still refuses, because an unmeasured call cannot earn an
         accepted finding.
+
+        An inert scope entry joins it, and unlike an unresolved receiver it
+        **also fails the gate**: the entry no longer names what it was written
+        for, so recording over it would bless the rename that escaped it.
         """
-        return bool(self.blocked or self.vacuous or self.unsupported)
+        return bool(self.blocked or self.vacuous or self.unsupported or self.inert_scopes)
 
     @property
     def scope_fingerprint(self) -> str:
@@ -280,8 +309,9 @@ class Artifact:
             raise BoundaryError(
                 f"ratchet for {boundary.name!r}: its rule fingerprint differs from "
                 "the declared policy; re-record deliberately rather than accepting a "
-                "weakened or changed rule. `only` and `exclude` are part of this "
-                "fingerprint, so a narrowed source scope is refused here too"
+                "weakened or changed rule. `only`, `exclude` and any declared "
+                "`scope_only`/`scope_exclude` are part of this fingerprint, so a "
+                "narrowed source or enclosing scope is refused here too"
             )
         if boundary.ratchet is None or self.until != boundary.ratchet.until:
             raise BoundaryError(
@@ -520,12 +550,22 @@ def _files(root: Path, boundary: Boundary, exclude: Iterable[str] = ()) -> tuple
     return tuple(selected)
 
 
+def _selects_import(boundary: Boundary, item: ImportSite) -> bool:
+    """The rule's own subject, before ``allow`` permits any of it."""
+    if item.type_checking and boundary.type_checking == "ignore":
+        return False
+    return any(_matches_module(item.target, pattern) for pattern in boundary.imports)
+
+
+def _selects_call(boundary: Boundary, item: CallSite) -> bool:
+    """The rule's own subject, before ``homes`` permits any of it."""
+    return any(_matches_call(item.target, pattern) for pattern in boundary.calls)
+
+
 def _imports(boundary: Boundary, found: Iterable[ImportSite]) -> list[Finding]:
     findings: list[Finding] = []
     for item in found:
-        if item.type_checking and boundary.type_checking == "ignore":
-            continue
-        if not any(_matches_module(item.target, pattern) for pattern in boundary.imports):
+        if not _selects_import(boundary, item):
             continue
         permitted = any(
             _matches_module(item.module, pattern) or _matches_module(item.target, pattern)
@@ -543,7 +583,7 @@ def _imports(boundary: Boundary, found: Iterable[ImportSite]) -> list[Finding]:
 def _calls(boundary: Boundary, found: Iterable[CallSite]) -> list[Finding]:
     findings: list[Finding] = []
     for item in found:
-        if not any(_matches_call(item.target, pattern) for pattern in boundary.calls):
+        if not _selects_call(boundary, item):
             continue
         if any(excluded(item.path, (home,)) for home in boundary.homes):
             continue
@@ -587,6 +627,79 @@ def _unsupported(
     return rows
 
 
+def scope_level(entry: str, scope: str) -> int | None:
+    """The deepest nesting level of ``scope`` that ``entry`` names, if any.
+
+    Level *k* of ``a.b.c`` is its first *k* dotted segments; an entry names it
+    when the entry's segments equal that prefix's **last** segments, whole
+    segments only -- ``parse`` names ``Codec.parse`` but never ``parse_old``,
+    and ``Codec.parse`` never names ``Other.parse``. :data:`MODULE_SCOPE` names
+    a module-level site and nothing else: as an ancestor of every scope it would
+    turn ``scope_exclude = ["<module>"]`` into "the whole file" while reading as
+    "top-level calls".
+    """
+    if scope == MODULE_SCOPE or entry == MODULE_SCOPE:
+        return 0 if scope == entry else None
+    parts = scope.split(".")
+    wanted = entry.split(".")
+    for level in range(len(parts), len(wanted) - 1, -1):
+        if parts[level - len(wanted):level] == wanted:
+            return level
+    return None
+
+
+def _deepest(entries: Iterable[str], scope: str) -> tuple[int, str | None]:
+    best: tuple[int, str | None] = (-1, None)
+    for entry in entries:
+        level = scope_level(entry, scope)
+        if level is not None and level > best[0]:
+            best = (level, entry)
+    return best
+
+
+def scope_verdict(boundary: Boundary, scope: str) -> tuple[bool, str | None]:
+    """Is a finding in ``scope`` reported, and which entry decided it?
+
+    **Innermost naming entry wins**, so an outer scope is the default its nested
+    functions inherit until an entry names something deeper. If both lists name
+    the same level, ``scope_only`` wins: an ambiguous declaration reports rather
+    than hides. When no entry names any level, the finding is dropped if
+    ``scope_only`` is declared and kept otherwise -- the shape of ``only`` and
+    ``exclude`` over files.
+    """
+    kept_at, keeper = _deepest(boundary.scope_only, scope)
+    dropped_at, dropper = _deepest(boundary.scope_exclude, scope)
+    if keeper is None and dropper is None:
+        return not boundary.scope_only, None
+    if kept_at >= dropped_at:
+        return True, keeper
+    return False, dropper
+
+
+def _select_scopes(boundary: Boundary, findings: Iterable[Finding]) -> list[Finding]:
+    kept: list[Finding] = []
+    for item in findings:
+        reported, entry = scope_verdict(boundary, item.scope)
+        if reported:
+            kept.append(replace(item, selected_by=entry))
+    return kept
+
+
+def _inert(boundary: Boundary, scopes: set[str]) -> tuple[tuple[str, str], ...]:
+    """Entries naming no scope where the rule's kind matched a site.
+
+    Judged against every matched site, **before** ``homes`` and ``allow``, so an
+    entry naming a function whose calls are all permitted is still live.
+    """
+    return tuple(
+        (key, entry)
+        for key, entries in (("scope_only", boundary.scope_only),
+                             ("scope_exclude", boundary.scope_exclude))
+        for entry in entries
+        if not any(scope_level(entry, scope) is not None for scope in scopes)
+    )
+
+
 def survey(root: Path, boundary: Boundary, exclude: Iterable[str] = ()) -> BoundaryResult:
     """Run one policy over exactly its declared source scope."""
     sources = _files(root, boundary, exclude)
@@ -611,14 +724,21 @@ def survey(root: Path, boundary: Boundary, exclude: Iterable[str] = ()) -> Bound
         unsupported.extend(_unsupported(boundary, tree, path, visitor.calls))
     if boundary.kind == "imports":
         findings = _imports(boundary, imports)
+        matched = {item.scope for item in imports if _selects_import(boundary, item)}
     else:
         findings = _calls(boundary, calls)
+        matched = {item.scope for item in calls if _selects_call(boundary, item)}
+    inert: tuple[tuple[str, str], ...] = ()
+    if boundary.scoped:
+        findings = _select_scopes(boundary, findings)
+        inert = _inert(boundary, matched)
     return BoundaryResult(
         boundary,
         tuple(findings),
         tuple(unsupported),
         tuple(blocked),
         tuple(relative),
+        inert,
     )
 
 

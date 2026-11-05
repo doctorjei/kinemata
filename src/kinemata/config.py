@@ -69,6 +69,7 @@ from .baseline import BASELINE_NAME, LEGACY_BASELINE_NAME, BaselineError, baseli
 from .boundary import (
     BOUNDARY_KINDS,
     LEGACY_RATCHET_DIRECTORY,
+    MODULE_SCOPE,
     RATCHET_DIRECTORY,
     TYPE_CHECKING_POLICIES,
     Boundary,
@@ -931,10 +932,11 @@ PROBE_KEYS = frozenset(
 )
 
 #: One AST policy, rather than a registry: imports and calls are source relations,
-#: not a project vocabulary. `only`/`exclude` scope its importing/calling files.
+#: not a project vocabulary. `only`/`exclude` scope its importing/calling files;
+#: `scope_only`/`scope_exclude` narrow its findings by enclosing def/class.
 BOUNDARY_KEYS = frozenset({
     "name", "kind", "only", "exclude", "imports", "allow", "calls", "homes",
-    "type_checking", "ratchet",
+    "type_checking", "ratchet", "scope_only", "scope_exclude",
 })
 RATCHET_KEYS = frozenset({"until"})
 
@@ -3115,6 +3117,10 @@ def _build_boundaries(
         allowed = _strings(spec.get("allow", ()), f"{where} allow")
         calls = _strings(spec.get("calls", ()), f"{where} calls")
         homes = _strings(spec.get("homes", ()), f"{where} homes")
+        scope_only = _scope_entries(spec.get("scope_only", ()), f"{where} scope_only")
+        scope_exclude = _scope_entries(
+            spec.get("scope_exclude", ()), f"{where} scope_exclude"
+        )
         type_checking = spec.get("type_checking", "include")
         if type_checking not in TYPE_CHECKING_POLICIES:
             raise ConfigError(
@@ -3159,9 +3165,25 @@ def _build_boundaries(
         built.append(Boundary(
             name=name, kind=kind, only=only, exclude=excluded, imports=imports,
             allow=allowed, calls=calls, homes=homes, type_checking=type_checking,
-            ratchet=ratchet,
+            ratchet=ratchet, scope_only=scope_only, scope_exclude=scope_exclude,
         ))
     return tuple(built)
+
+
+def _scope_entries(raw: Any, what: str) -> tuple[str, ...]:
+    """Dotted enclosing-scope names, refusing one with an empty segment.
+
+    ``""``, ``"."`` or ``"Codec..parse"`` can never name a scope, so each is
+    refused here rather than left to fail later as an inert entry.
+    """
+    entries = _strings(raw, what)
+    for entry in entries:
+        if any(not part.strip() for part in entry.split(".")):
+            raise ConfigError(
+                f"{what} entry {entry!r} has an empty segment; name a def or class "
+                f"(dotted for nesting, e.g. 'Codec.parse') or {MODULE_SCOPE!r}"
+            )
+    return entries
 
 
 def _build_shapes(

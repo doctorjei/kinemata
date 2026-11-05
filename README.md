@@ -302,6 +302,12 @@ calls = ["os.remove", "os.rename", "shutil.move", "builtins.open"]
 homes = ["src/pkg/files.py"]
 ```
 
+When one module mixes a fenced use with legitimate ones, `scope_exclude` or `scope_only`
+names enclosing functions or classes (`parse_json_text`, `Codec.parse`, `<module>`), matched
+by whole dotted segment with the innermost naming entry deciding. An entry that names nothing
+the rule matched fails, so a rename cannot quietly escape it; the reference sheet's **AST
+boundary rules** section gives the full rule.
+
 A boundary may own a short-lived acceptance artifact without entering the existing
 project-wide `kinemata baseline` file. Put an expiry beside the rule, then use the
 selected writer. New artifacts live at :shown:`.config/kinemata/ratchets/<rule>.yap`
@@ -645,7 +651,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **2460 tests**, and
+The companion guard is a number with an oracle. This suite is **2501 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

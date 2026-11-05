@@ -2687,9 +2687,18 @@ def _print_boundary_result(result, accepted: Mapping[str, int] | None = None,
     if result.vacuous:
         print("  VACUOUS: its declared source scope contains no Python file", file=sys.stderr)
         failed += 1
+    # A rule naming scopes says where each finding sits and which entry kept
+    # it, so a nested-scope resolution is read off the output, never inferred.
+    # Display only: the fingerprint and the record key are untouched.
     live, _ = split_findings(result.findings, accepted or {})
     for item in live:
-        print(f"  {item}")
+        where = f" in {item.scope}" if rule.scoped else ""
+        why = f" (kept by scope_only {item.selected_by!r})" if item.selected_by else ""
+        print(f"  {item}{where}{why}")
+    for key, entry in result.inert_scopes:
+        print(f"  INERT: {key} {entry!r} names no scope where this rule's "
+              f"{rule.kind} occur; renamed, moved, or gone?", file=sys.stderr)
+    failed += len(result.inert_scopes)
     if accepted:
         print(f"  ratchet: {len(result.findings) - len(live)} finding(s) accepted here")
     if result.unsupported:
@@ -2705,7 +2714,7 @@ def _print_boundary_result(result, accepted: Mapping[str, int] | None = None,
     # rule fingerprint, which carries `only` and `exclude`.
     for gone in result.lost(recorded):
         print(f"  not examined now: {gone} (`--prune` drops its records)")
-    if not result.unsupported and not live:
+    if not result.unsupported and not live and not result.inert_scopes:
         print(f"  {len(result.files)} Python file(s) examined, policy holds.")
     elif not result.unsupported:
         print(f"  {len(result.files)} Python file(s) examined.")
@@ -2750,7 +2759,8 @@ def cmd_boundary(args: argparse.Namespace) -> int:
         if result.unjudged:
             print(
                 "error: refusing to rewrite this boundary ratchet while its scan is "
-                "blocked, vacuous, or unjudged; no finding has earned an exemption",
+                "blocked, vacuous, unjudged, or has an inert scope entry; no finding "
+                "has earned an exemption",
                 file=sys.stderr,
             )
             return 2

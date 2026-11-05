@@ -1005,6 +1005,36 @@ while any call went unmeasured, because an unmeasured call cannot earn an accept
 finding. This deliberately does not decide which `shutil.*` members are mutations: the
 selector declares the family the project means.
 
+**`scope_only` and `scope_exclude` narrow a rule by enclosing scope**, for either kind. They
+apply after file selection and after the kind's own match (`calls` and `homes`, or `imports`
+and `allow`), and only decide which of those findings the rule reports. A scope is the dotted
+def/class chain around a site — `parse`, `Codec.parse`, `parse.strict` for a nested function,
+`lambda` for a lambda — and `<module>` for a top-level site. An entry **names** a scope when its
+dotted segments equal the last segments of one of the scope's prefixes, whole segments only:
+`parse_json_text` never names `parse_json_text_old`, `Codec.parse` never names `Other.parse`,
+and a bare `parse` names both. `<module>` names top-level sites and nothing else; it is not an
+ancestor of every function, so excluding it does not exclude the file. An entry with an empty
+segment is refused at load.
+
+**The innermost naming entry decides.** An outer function's verdict is the default for what it
+encloses until an entry names something deeper, so `scope_only = ["parse"]` with
+`scope_exclude = ["parse.strict"]` reports `parse` and not its nested `strict`, and the reverse
+pair reports only `strict`. If both lists name the same level, **`scope_only` wins**: an
+ambiguous declaration reports rather than hides. Where no entry names any level, a finding is
+dropped if `scope_only` is declared and kept otherwise — the shape `only` and `exclude` have over
+files. A scoped rule's output gives each finding's scope and, where `scope_only` kept it, the
+entry that did.
+
+**An entry that names no scope where the rule's calls or imports occur fails the gate**, as
+`INERT`, and refuses `--record`/`--prune`. It is judged against every site the kind matched,
+before `homes` or `allow` permit any of it. This is what makes a rename visible: renaming a
+`scope_exclude` function reports its call and leaves its entry inert, and renaming the only
+function a `scope_only` entry named would otherwise report nothing at all. Both fields are part
+of the rule fingerprint when declared, so editing either is refused until somebody re-records;
+a rule declaring neither keeps the fingerprint it had before the fields existed. Purpose is
+never inferred: which scopes are legitimate is declared by name, not guessed from arguments,
+types or surrounding code.
+
 A rule may carry `[boundary.ratchet] until = "YYYY-MM-DD"` (or a native TOML date). New accepted-finding artifacts
 live at :shown:`.config/kinemata/ratchets/<rule>.yap`, under the rule's safe name. They
 carry its owner, kind, expiry, covered file list and a fingerprint of the **policy itself**.
@@ -2203,8 +2233,11 @@ need, and measured against that tree rather than a fixture.
   about the source. `[[interpose]]` and `[[probe]]` observe and exercise a project *at run time*;
   a boundary rule is static by construction, because its subject is the import graph.
 
-- **accepted** · **A boundary policy selects files, not the functions or classes inside them**
-  (confirmed to the same adopter, 2026-11-02). `only` and `exclude` choose source files, and a
+- **accepted** · **~~A boundary policy selects files, not the functions or classes inside them~~**
+  (confirmed to the same adopter, 2026-11-02). **Closed 2026-11-04 by `scope_only` and
+  `scope_exclude`** (§ AST boundary rules), built when the adopter needed the split, from their
+  construction notes. What stays true: nothing infers a call's purpose from its arguments; a
+  scope is selected only by name. The original entry follows. `only` and `exclude` choose source files, and a
   call rule's `homes` exempts matching file paths, so one module holding both configuration I/O and
   unrelated JSON I/O cannot be split: banning `json.loads` there forbids the second, allowing the
   module misses the first. The ratchet already records each finding's **enclosing scope**, but as
