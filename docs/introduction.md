@@ -1126,6 +1126,85 @@ and all seventeen were `RW_PATH = "rw"` matching an unrelated mount-binding key.
 `review` and `check` print how many declared entries carry **no** antipattern, because an entry
 nothing can be reported about otherwise reads as an entry being watched.
 
+### Write-time lint
+
+`kinemata lint` is an **advisory** pass over the lines one edit added. It answers a
+narrower question than any gate: not "is this record still true" but "was this
+citation ever true at all" — a line number typed past the end of a file that was
+shorter than the author assumed, caught while the file is open and the correction
+costs one edit.
+
+**It is a reminder, not a catch, and that is a classification rather than a
+weakening.** A hook lives in a settings file and can be deleted in one edit, so it
+can never be the thing that stops a bad record shipping. The catch stays where it
+was: `kinemata claims` falsifies the same citation at check time, and only that
+half can refuse. The two are not rivals and neither replaces the other. Check time
+sees the whole tree and therefore sees **drift** — a citation that was correct when
+typed and became false when the file shrank. Write time is structurally blind to
+that entire class, because at the moment of writing there was nothing wrong to see.
+What write time buys is a discount on the correction and a stop to the interval in
+which a false line gets read, quoted and trusted.
+
+**Only `path:N` shapes are judged.** A plain path claim asserts that a file exists,
+which needs the whole tree to answer honestly. A line number is falsifiable against
+one file, which is why it is the thing worth checking mid-write.
+
+**One resolver, by design and not by convenience.** Every judgement — what counts
+as a citation, which files a cited path could name, whether the line it names
+exists — is delegated to the same functions `claims` calls. A faster second
+implementation of any of them, in shell or elsewhere, is forbidden by the reason
+this command exists: two resolvers of one path is the defect. If this is ever too
+slow the fix is to make the shared resolver faster, not to fork it. Measured here,
+the check itself costs about 6 ms and the whole fresh-process invocation 130–280 ms;
+Python startup, not the work, is the cost.
+
+**Added lines only, because added-lines-only is a responsibility feature, not a
+precision feature.** It attaches the message to whoever can act on it right now.
+Lint the whole file and every pre-existing violation re-reports on every unrelated
+edit until the reader learns to skip the output, which is worse than no check
+because the check still shows up in the configuration as coverage. Every fallback
+away from a diff says so in its own basis line rather than widening quietly:
+
+| Situation | What is linted | Why it is said out loud |
+|---|---|---|
+| Tracked file with changes | added lines only | — |
+| Tracked file, no change | nothing | linting a file that was only read reports prose nobody just wrote |
+| Untracked file | whole file | first write; there is no earlier version |
+| Not under version control | whole file | nothing can be shown to be new |
+
+**The change base is found from the file, never from the project root.** An
+adopter's first bug in this shape was a canon root that was not itself a repository
+but held symlinks into one: asking git at the root made every diff come back empty
+against a tree that tracked nothing, the whole-file fallback fired, and the hook
+reported every line as newly added. It looked like a very noisy linter. It was a
+linter with its narrowing silently turned off, and the tempting fix — loosening it —
+was exactly wrong. So the guard answers "is this in scope" on the logical path and
+git answers "what changed" at the file's own root. Two paths, two questions.
+
+**A cite by bare name is advisory unless the project says where to look.**
+`src/pkg/cli.py:99` resolves by a single `exists` and can be a finding.
+`cli.py:99` needs a name index to find its candidates; with no index it produces no
+candidates, and no candidates is not evidence that the citation lies — the target
+may live somewhere we were never told about. Declaring `resolve_in` buys the index
+back, scoped.
+
+**Which files this lints is the project's existing declaration**, not a new one:
+`[claims] file_suffixes`. There is no cheaper pre-filter available. This repository
+declares `.py` as a document, so skipping source files to avoid the config load
+would skip real claims, and a pass that silently does not apply is a clean result
+that measured nothing. The cost is the config load, about 50 ms, on every write.
+
+**Hook wiring.** `kinemata lint --hook` reads a `PostToolUse` JSON payload on
+stdin and **always exits 0**, because a lint that can block a write is a lint
+somebody disables. It emits `hookSpecificOutput.additionalContext` so the agent
+fixes the line and `systemMessage` so the human still sees it; emitting
+`systemMessage` alone reaches the human and never the model, which makes a hook
+that fires correctly and changes nothing look identical to one that never ran.
+
+**What it does not do.** It does not verify that a sentence is true. It does not
+replace a sweep: it sees only what this edit added, and pre-existing rot still needs
+the whole-tree pass. And it is not a licence to skip the gate.
+
 ### The one check that is not a command
 
 `[[interpose]]` has no subcommand, because it cannot have one: it has to be inside the project's

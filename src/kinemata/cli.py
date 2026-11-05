@@ -99,6 +99,8 @@ from .resources import coverage
 from .shape import Shaped, Violation
 from .shape import survey as shape_survey
 from .stamps import StampError
+from .writetime import DEFAULT_SUFFIXES as DEFAULT_LINT_SUFFIXES
+from .writetime import WriteTimeError, emit_hook, hook_payload, hook_target, nudge_file, render
 
 
 def _settings(args: argparse.Namespace) -> Settings:
@@ -2721,6 +2723,76 @@ def _print_boundary_result(result, accepted: Mapping[str, int] | None = None,
     return failed + len(live)
 
 
+def cmd_lint(args: argparse.Namespace) -> int:
+    """Advisory write-time pass over the lines one edit added.
+
+    Two modes because two audiences. A named path is a person asking whether
+    this file is all right: findings are a failure, and a path that cannot be
+    examined is refused at 2 rather than skipped, because a skip prints
+    nothing and exits 0, which is a clean result that measured nothing.
+    ``--hook`` is a machine telling an agent something mid-write: it always
+    exits 0, because a lint that can block a write is a lint somebody
+    disables.
+    """
+    if args.hook:
+        try:
+            target = hook_target(hook_payload(sys.stdin))
+            if target is None:
+                return 0
+            settings = _settings(args)
+            # The guard is the project's own declared document set, not a
+            # hard-coded ``.md``. There is no cheaper pre-filter available:
+            # this repository declares ``.py`` as a document, so skipping
+            # source files to save the config load would skip real claims,
+            # and a pass that silently does not apply is the clean result
+            # that measured nothing. The cost is the config load, ~50 ms,
+            # paid on every write.
+            if Path(target).suffix not in _lint_suffixes(settings):
+                return 0
+            nudges, basis = nudge_file(
+                settings.root, Path(target),
+                suffixes=_lint_suffixes(settings),
+                resolve_in=settings.resolve_in,
+            )
+        except (WriteTimeError, ConfigError) as exc:
+            emit_hook(f"kinemata lint could not run: {exc}")
+            return 0
+        if nudges:
+            emit_hook("kinemata lint (advisory; nothing was blocked)\n"
+                     + render(nudges, basis))
+        return 0
+
+    if not args.paths:
+        print("error: lint needs a path, or --hook", file=sys.stderr)
+        return 2
+    settings = _settings(args)
+    suffixes = _lint_suffixes(settings)
+    failures = 0
+    for raw in args.paths:
+        try:
+            nudges, basis = nudge_file(
+                settings.root, Path(raw), suffixes=suffixes,
+                resolve_in=settings.resolve_in,
+            )
+        except WriteTimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(render(nudges, basis))
+        failures += sum(1 for item in nudges if item.severity == "finding")
+    return 1 if failures else 0
+
+
+def _lint_suffixes(settings) -> frozenset:
+    """What this project already calls a document. Nothing new is invented.
+
+    ``[claims] file_suffixes`` is the declaration of which files carry prose
+    claims. Re-declaring a lintable set here would be a second carrier of the
+    same decision, and the two would drift exactly like two resolvers would.
+    """
+    declared = frozenset(settings.claim_suffixes)
+    return declared or DEFAULT_LINT_SUFFIXES
+
+
 def cmd_boundary(args: argparse.Namespace) -> int:
     """Gate declared AST import layers and resolved call homes.
 
@@ -3325,6 +3397,14 @@ def build_parser() -> argparse.ArgumentParser:
     bnd.add_argument("--prune", action="store_true",
                      help="drop this rule's ratchet findings no longer present")
     bnd.set_defaults(func=cmd_boundary)
+
+    lnt = sub.add_parser("lint", parents=[common],
+                          help="advisory: a citation added by this edit that "
+                               "cannot be followed (never blocks a write)")
+    lnt.add_argument("paths", nargs="*", help="files to lint explicitly")
+    lnt.add_argument("--hook", action="store_true",
+                     help="read a PostToolUse JSON payload on stdin; always exits 0")
+    lnt.set_defaults(func=cmd_lint)
 
     cen = sub.add_parser("census", parents=[common],
                          help="gate: deferred [[interpose]] funnels, judged over "

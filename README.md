@@ -231,6 +231,9 @@ kinemata cite        # resolve a reference key: what it points at, where it is
                      # cited, or every key with its citation count.
 kinemata stale       # advisory. Citations not confirmed lately, for the kinds
                      # that cost a network request to settle.
+kinemata lint        # advisory, at the write: a citation this edit added that
+                     # cannot be followed. --hook reads a PostToolUse payload
+                     # and never blocks. The gate for this is still claims.
 kinemata confirm     # writes verified citation dates. Dry run by default;
                      # --write re-dates what it actually verified — stamps in
                      # source, and the resource list that dates user-facing

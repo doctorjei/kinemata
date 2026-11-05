@@ -22,6 +22,15 @@ carries the decision. A changelog repeating either becomes a second carrier and 
   processes.** A deferred funnel records each process's raw rows and leaves the judgement to
   `kinemata census`, which merges every process's rows, applies `finalize` to the union and gates.
   Rows carry `KINEMATA_RUN_ID` so a record holding several runs is refused rather than unioned.
+- **`kinemata lint` catches a bad citation at the write instead of at the sweep.**
+  It looks only at the lines one edit added and reports a `path:N` citation pointing
+  past the end of the file it names, while the author still has the file open. In
+  `--hook` mode it reads a `PostToolUse` payload and always exits 0: a lint that
+  can block a write is a lint somebody disables. It is a reminder and `kinemata
+  claims` remains the catch -- only the gate can refuse, and only the gate sees a
+  citation that was true when written and went false afterwards. A cite by bare
+  name rather than by path is advisory until the project declares `resolve_in`,
+  because no candidates is not evidence of a lie.
 - **A `[[boundary]]` rule can select findings by enclosing function or class.** `scope_only` and
   `scope_exclude` name scopes like `parse_json_text` or `Codec.parse`, matched by whole dotted
   segment, with the innermost naming entry deciding for nested functions and `<module>` naming
