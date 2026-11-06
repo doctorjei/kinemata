@@ -158,6 +158,9 @@ jobs:
       - run: kinemata stale
       - run: kinemata cite
       - run: kinemata baseline
+      # An explicit whole-file audit also runs on a clean checkout; an
+      # incremental lint there has no added lines and would exercise nothing.
+      - run: kinemata lint --all README.md
       # Dry run. `--write` is never reached here: the one writing command in the
       # package must not run unattended in the place its output would be
       # committed from.

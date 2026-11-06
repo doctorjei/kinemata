@@ -359,8 +359,8 @@ external = true                    # check cited URLs; off by default, and the
 oracle_timeout = 600               # seconds an oracle may run before it is
                                    # killed and reported as a failure
 external_timeout = 10              # seconds a cited URL may take to answer
-file_suffixes = [".conf"]          # extensions that make a backticked bare
-                                   # filename a path claim, ADDED to the
+file_suffixes = [".conf"]          # extra target-file extensions for quoted
+                                   # paths and numeric citations, ADDED to the
                                    # built-in set rather than replacing it
 resolve_in = ["../sibling"]        # further trees a path claim may resolve
                                    # against. Refused if one is not a
@@ -1128,82 +1128,77 @@ nothing can be reported about otherwise reads as an entry being watched.
 
 ### Write-time lint
 
-`kinemata lint` is an **advisory** pass over the lines one edit added. It answers a
-narrower question than any gate: not "is this record still true" but "was this
-citation ever true at all" — a line number typed past the end of a file that was
-shorter than the author assumed, caught while the file is open and the correction
-costs one edit.
+`kinemata lint PATH...` checks numeric file citations on lines added **against HEAD**,
+including both staged and unstaged additions. It catches a bad record while the author
+still has the context open; it does not replace `kinemata claims`, which also sees later
+drift in documents nobody edited. `kinemata lint --all PATH...` explicitly audits whole
+files instead of their changes.
 
-**It is a reminder, not a catch, and that is a classification rather than a
-weakening.** A hook lives in a settings file and can be deleted in one edit, so it
-can never be the thing that stops a bad record shipping. The catch stays where it
-was: `kinemata claims` falsifies the same citation at check time, and only that
-half can refuse. The two are not rivals and neither replaces the other. Check time
-sees the whole tree and therefore sees **drift** — a citation that was correct when
-typed and became false when the file shrank. Write time is structurally blind to
-that entire class, because at the moment of writing there was nothing wrong to see.
-What write time buys is a discount on the correction and a stop to the interval in
-which a false line gets read, quoted and trusted.
+**Citation recognition, document filtering and resolution are shared with `claims`.**
+Numeric citations work with or without backticks. Reading the whole document supplies
+fence, illustration-role, Python-prose and previous-line negation context before the
+changed line numbers are selected. Code examples inside fences, executable Python
+strings and `:shown:` illustrations are not assertions. Unbackticked filenames without
+a numeric span are not newly treated as claims.
 
-**Only `path:N` shapes are judged.** A plain path claim asserts that a file exists,
-which needs the whole tree to answer honestly. A line number is falsifiable against
-one file, which is why it is the thing worth checking mid-write.
+Direct paths are tried first. Bare names use a lazy index of the project and any
+additional `resolve_in` roots; indexed candidates retain their actual origins rather
+than being reconstructed under the wrong root. An explicit `…` or `...` basename
+elision permits suffix matching. An ordinary spelling does not permit arbitrary
+substring matching. A citation with several candidates is falsified only if none has
+the requested lines.
 
-**One resolver, by design and not by convenience.** Every judgement — what counts
-as a citation, which files a cited path could name, whether the line it names
-exists — is delegated to the same functions `claims` calls. A faster second
-implementation of any of them, in shell or elsewhere, is forbidden by the reason
-this command exists: two resolvers of one path is the defect. If this is ever too
-slow the fix is to make the shared resolver faster, not to fork it. Measured here,
-the check itself costs about 6 ms and the whole fresh-process invocation 130–280 ms;
-Python startup, not the work, is the cost.
+Explicit home-relative and absolute numeric citations are checked against the local
+filesystem. Missing or unreadable external targets are **unresolved, not false**:
+`lint` reports an advisory, while `claims` reports them as not checked and leaves them
+unsettled for confirmation. Plain external paths without a numeric citation retain
+their existing treatment. The hook does not fetch remote resources.
 
-**Added lines only, because added-lines-only is a responsibility feature, not a
-precision feature.** It attaches the message to whoever can act on it right now.
-Lint the whole file and every pre-existing violation re-reports on every unrelated
-edit until the reader learns to skip the output, which is worse than no check
-because the check still shows up in the configuration as coverage. Every fallback
-away from a diff says so in its own basis line rather than widening quietly:
+**Document selection and target recognition are different declarations.** `[claims]
+suffixes` selects the files to read; `[claims] file_suffixes` extends which filename
+extensions count as citation targets. Project exclusions and historical citation scopes
+apply. Configuration must be loaded before this scope can be known. Exact citations
+need no index, but name fallback can require a tree walk; there is no fixed-latency
+promise.
 
-| Situation | What is linted | Why it is said out loud |
-|---|---|---|
-| Tracked file with changes | added lines only | — |
-| Tracked file, no change | nothing | linting a file that was only read reports prose nobody just wrote |
-| Untracked file | whole file | first write; there is no earlier version |
-| Not under version control | whole file | nothing can be shown to be new |
+**Change tracking preserves attribution.** The repository is found from the file's real
+location, including a logical path through symlinks. A tracked file with no changes
+adds no citation or headline findings. An untracked file, an unborn repository, or a
+file outside version control is checked whole, with that fallback stated in the basis
+line. Errors asking git are reported rather than silently widening the scan.
 
-**The change base is found from the file, never from the project root.** An
-adopter's first bug in this shape was a canon root that was not itself a repository
-but held symlinks into one: asking git at the root made every diff come back empty
-against a tree that tracked nothing, the whole-file fallback fired, and the hook
-reported every line as newly added. It looked like a very noisy linter. It was a
-linter with its narrowing silently turned off, and the tempting fix — loosening it —
-was exactly wrong. So the guard answers "is this in scope" on the logical path and
-git answers "what changed" at the file's own root. Two paths, two questions.
+**Board policy is opt-in**, using the same project-relative path-fragment rules as
+other selectors:
 
-**A cite by bare name is advisory unless the project says where to look.**
-`src/pkg/cli.py:99` resolves by a single `exists` and can be a finding.
-`cli.py:99` needs a name index to find its candidates; with no index it produces no
-candidates, and no candidates is not evidence that the citation lies — the target
-may live somewhere we were never told about. Declaring `resolve_in` buys the index
-back, scoped.
+```toml
+[lint]
+boards = ["tasks.md", "tasks/"]
+```
 
-**Which files this lints is the project's existing declaration**, not a new one:
-`[claims] file_suffixes`. There is no cheaper pre-filter available. This repository
-declares `.py` as a document, so skipping source files to avoid the config load
-would skip real claims, and a pass that silently does not apply is a clean result
-that measured nothing. The cost is the config load, about 50 ms, on every write.
+On these Markdown boards, an added unchecked row's headline must not carry an inventory
+count. The headline is its first bold span, or the row text if it has none. Identifiers,
+versions, dates, ordinals, units, clock times, section references, backticked text and
+hyphenated adjectives are not inventory counts; `one` is not treated as a count.
+Displayed/fenced boards are ignored. Other documents' checklists are not opted into
+this policy by accident.
 
-**Hook wiring.** `kinemata lint --hook` reads a `PostToolUse` JSON payload on
-stdin and **always exits 0**, because a lint that can block a write is a lint
-somebody disables. It emits `hookSpecificOutput.additionalContext` so the agent
-fixes the line and `systemMessage` so the human still sees it; emitting
-`systemMessage` alone reaches the human and never the model, which makes a hook
-that fires correctly and changes nothing look identical to one that never ran.
+The same board declaration also hosts the existing registry check: it rechecks the
+**whole board**, including unchanged rows, for findings and stale `under` headings.
+The registries supply placement policy; no adopter's markers or headings are built
+into the tool. Their full declared scope is consulted before calling a heading absent,
+so a heading in a companion file is not lost to narrowing. Existing baselines,
+attestations, their lapse and stale-text handling remain effective. Use the existing
+`-c` option for a dedicated board configuration.
 
-**What it does not do.** It does not verify that a sentence is true. It does not
-replace a sweep: it sees only what this edit added, and pre-existing rot still needs
-the whole-tree pass. And it is not a licence to skip the gate.
+**Named mode returns 0 on no findings, 1 on findings, and 2 when a requested file cannot
+be checked.** Outside-root, excluded, missing, unreadable or non-document targets are
+refused rather than silently skipped. `--all` is an explicit audit, not a hook mode.
+
+**Hook mode is always advisory.** `kinemata lint --hook` reads a `PostToolUse` JSON payload
+on stdin, ignores out-of-scope writes, and exits 0 whether it reports findings or a check
+failure. Output carries both `hookSpecificOutput.additionalContext` and `systemMessage`.
+No output means no notice, not proof that a hook was installed or that every claim in the
+tree was checked. The normal gates and whole-tree verification remain necessary.
 
 ### The one check that is not a command
 
@@ -2780,16 +2775,19 @@ down, and the two shapes at the end are the findings that matter most.
   resolving. Left deliberately — the "ignored and present" signal cannot separate a stale build
   copy from a deliberately-uncommitted corpus, and guessing wrong in either direction is worse
   than the rot.
-- **accepted** · **`~`-prefixed paths are skipped entirely.** For a documentation tree that writes
-  cross-tree pointers as `~/...` — which canon-style trees do — most pointers are invisible, so a
-  clean run is a floor rather than a measure. Expanding them is buildable; what stops it is that a
-  `~` path resolves differently for every reader, so a claim about one is not a claim about the
-  tree.
+- **accepted** · **~~`~`-prefixed paths are skipped entirely.~~** **Closed for numeric
+  citations, 2026-11-06**, by checking explicit home-relative and absolute addresses on the
+  machine running the check. The adopter's working lint already did this; declining it because
+  their paths did not exist in our corpus copy measured the wrong position. An existing readable
+  target can falsify its cited line. A missing or unreadable external target is reported as
+  not checked, never as a false claim or a confirmation. **What remains:** plain external paths
+  without a numeric citation are still skipped, and no machine can confirm another machine's
+  unavailable local file. Write-time behavior is specified in § Write-time lint.
 - **~~`FILE_SUFFIXES` is a closed set of 14 with no config knob.~~** True until 2026-09-09: a
   repository whose content files were `Containerfile.x` and `tmux.conf` was structurally
   unseeable, and the scan came back nearly green because it could not look. `[claims]
-  file_suffixes` adds to the set rather than replacing it. **The default is still fourteen names
-  chosen here**, so a project that declares nothing still gets that floor.
+  file_suffixes` adds to the set rather than replacing it. **The built-in defaults remain a
+  finite set**, so a project that declares nothing still gets that floor.
 - **~~`NEGATION` is missing `neither`, `dead` and `former`~~**, and **~~`_SHA` matches any
   backticked run of 7–12 hex characters~~**, so an all-digit byte count in backticks was reported
   as a dead commit. Both true until 2026-09-09; the words are in the vocabulary and an all-digit

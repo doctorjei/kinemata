@@ -231,9 +231,10 @@ kinemata cite        # resolve a reference key: what it points at, where it is
                      # cited, or every key with its citation count.
 kinemata stale       # advisory. Citations not confirmed lately, for the kinds
                      # that cost a network request to settle.
-kinemata lint        # advisory, at the write: a citation this edit added that
-                     # cannot be followed. --hook reads a PostToolUse payload
-                     # and never blocks. The gate for this is still claims.
+kinemata lint PATH   # citations this edit added against HEAD; --all audits whole
+                     # files. Optional [lint] boards hosts headline and registry
+                     # checks. --hook reads a PostToolUse payload and never blocks;
+                     # the normal check-time gates still catch later drift.
 kinemata confirm     # writes verified citation dates. Dry run by default;
                      # --write re-dates what it actually verified — stamps in
                      # source, and the resource list that dates user-facing
@@ -654,7 +655,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **2502 tests**, and
+The companion guard is a number with an oracle. This suite is **2578 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

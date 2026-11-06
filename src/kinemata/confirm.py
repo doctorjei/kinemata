@@ -81,10 +81,14 @@ from .claims import (
     EXTERNAL_TIMEOUT,
     Tree,
     Verification,
-    _index,
+    _external_file,
     _known_commits,
     _normalize,
+    _path_tree,
     _reach_all,
+    _resolve_path,
+    _settled_path,
+    _within_path,
 )
 from .contract import Entry
 from .exclusion import excluded
@@ -158,9 +162,15 @@ def _settle_path(target: str, tree: Tree) -> tuple[bool | None, str]:
     answer here -- a stricter rule in one command would mean this tool says a
     file exists and does not exist depending on which command asked.
     """
-    if tree.resolves(target):
-        return True, ""
-    return False, f"no such path: {target}"
+    document = tree.document or tree.root
+    if not _resolve_path(target, tree, document):
+        if _external_file(target.split(":", 1)[0]):
+            return None, f"no readable local target: {target}"
+        return False, f"no such path: {target}"
+    if not _settled_path(target, tree, document):
+        return None, f"no readable local target: {target}"
+    problem = _within_path(target, tree)
+    return (False, problem) if problem else (True, "")
 
 
 def _settle_commit(target: str, tree: Tree) -> tuple[bool | None, str]:
@@ -512,11 +522,7 @@ def _oracle(
     this project ends.
     """
     wanted = _wanted(sites, declared)
-    files: set[str] = set()
-    directories: set[str] = set()
-    if wanted.paths:
-        files, directories = _index(root, git_ignored(root))
-    tree = Tree(root=root, files=files, directories=directories, roots=(root,))
+    tree = _path_tree(root) if wanted.paths else Tree(root=root, roots=(root,))
     if wanted.shas:
         tree.commits = _known_commits([root], wanted.shas)
     if external:
@@ -565,7 +571,7 @@ def _judge(
             f"nothing here settles type {code}, so no run can confirm it",
             body, body, at,
         )
-    verdict, why = settler.settle(target, tree)
+    verdict, why = settler.settle(target, tree.at(tree.root / site.path))
     if verdict is None:
         return Outcome(site.path, site.line, key, UNSETTLED, why, body, body, at)
     if verdict is False:

@@ -235,13 +235,15 @@ class Settings:
     #: Which files the citation policy reads. Defaults to the claims scope --
     #: see :func:`_citation_suffixes` for why a project may want it narrower.
     citation_suffixes: tuple[str, ...] = DEFAULT_CLAIM_SUFFIXES
-    #: Extensions that make a backticked bare filename a path claim, **added
+    #: Target-file extensions for quoted paths and numeric citations, **added
     #: to** the built-in set rather than replacing it. Declared because the
-    #: built-in fourteen are wrong for most repositories and wrong invisibly:
+    #: defaults can be wrong for a repository and wrong invisibly:
     #: on one adopter's tree the only two content files -- a container
     #: definition carrying a dotted project name, and a `.conf` -- were cited
     #: five times and seen zero times, and the run looked nearly green.
     claim_file_suffixes: tuple[str, ...] = ()
+    #: Markdown boards opting into headline policy and write-time registry checks.
+    lint_boards: tuple[str, ...] = ()
     #: Path fragments holding superseded records. An archive cites paths and
     #: commits that were real when written; checking it for currency reports
     #: the archive for being an archive.
@@ -939,6 +941,7 @@ BOUNDARY_KEYS = frozenset({
     "type_checking", "ratchet", "scope_only", "scope_exclude",
 })
 RATCHET_KEYS = frozenset({"until"})
+LINT_KEYS = frozenset({"boards"})
 
 #: Every section a configuration may declare. ⚑ **The root was the last table
 #: that absorbed silently, and the worst one to.** A top-level ``[[gates]]`` --
@@ -950,7 +953,7 @@ RATCHET_KEYS = frozenset({"until"})
 ROOT_KEYS = frozenset(
     {
         "project", "registry", "count", "parity", "shape", "interpose", "gate",
-        "probe", "boundary", "claims", "context", "citations", "promise", "command",
+        "probe", "boundary", "claims", "context", "citations", "promise", "command", "lint",
         "distinct",
     }
 )
@@ -1293,7 +1296,7 @@ def _read_config(path: Path) -> dict[str, Any]:
     document = _read_mapping(path)
     _reject_unknown(document, ROOT_KEYS, f"{path}: document root")
     for section, value in document.items():
-        mapping = section in {"project", "claims", "citations", "context", "command"}
+        mapping = section in {"project", "claims", "citations", "context", "command", "lint"}
         if mapping and not isinstance(value, dict):
             raise ConfigError(f"{path}: {section} is a table, not {type(value).__name__}")
         if not mapping and (
@@ -1390,6 +1393,7 @@ def load(path: str | Path) -> Settings:
         "[[boundary]]": bool(raw.get("boundary")),
         "[[gate]]": bool(raw.get("gate")),
         "[claims]": raw.get("claims") is not None,
+        "[lint] boards": bool((raw.get("lint") or {}).get("boards")),
         "[context]": raw.get("context") is not None,
         "[citations] provenance": bool(
             (raw.get("citations") or {}).get("provenance")
@@ -1609,6 +1613,7 @@ def load(path: str | Path) -> Settings:
         claim_suffixes=claim_suffixes,
         citation_suffixes=citation_suffixes,
         claim_file_suffixes=_claim_file_suffixes(claims, path),
+        lint_boards=_build_lint(raw.get("lint"), source("lint"), claim_suffixes),
         historical=_strings(claims.get("historical", ()), f"{path}: [claims] historical"),
         resolve_in=_strings(claims.get("resolve_in", ()), f"{path}: [claims] resolve_in"),
         declared_in=_strings(claims.get("declared_in", ()), f"{path}: [claims] declared_in"),
@@ -3077,6 +3082,24 @@ def _build_probes(
             )
         )
     return tuple(built)
+
+
+def _build_lint(
+    spec: dict[str, Any] | None, path: Path, suffixes: tuple[str, ...],
+) -> tuple[str, ...]:
+    if spec is None:
+        return ()
+    where = f"{path}: [lint]"
+    _reject_unknown(spec, LINT_KEYS, where)
+    boards = _strings(spec.get("boards", ()), f"{where} boards")
+    if not boards:
+        raise ConfigError(f"{where} needs a non-empty boards list, or omit the table")
+    if ".md" not in suffixes:
+        raise ConfigError(f"{where} boards requires .md in [claims] suffixes")
+    for fragment in boards:
+        if not fragment.strip("/ ") or ".." in fragment.split("/"):
+            raise ConfigError(f"{where} boards entry {fragment!r} must select a project path")
+    return boards
 
 
 def _build_boundaries(

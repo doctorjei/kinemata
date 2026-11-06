@@ -99,8 +99,17 @@ from .resources import coverage
 from .shape import Shaped, Violation
 from .shape import survey as shape_survey
 from .stamps import StampError
-from .writetime import DEFAULT_SUFFIXES as DEFAULT_LINT_SUFFIXES
-from .writetime import WriteTimeError, emit_hook, hook_payload, hook_target, nudge_file, render
+from .writetime import (
+    Nudge,
+    WriteTimeError,
+    emit_hook,
+    hook_payload,
+    hook_target,
+    in_scope,
+    nudge_file,
+    relative_path,
+    render,
+)
 
 
 def _settings(args: argparse.Namespace) -> Settings:
@@ -2724,73 +2733,104 @@ def _print_boundary_result(result, accepted: Mapping[str, int] | None = None,
 
 
 def cmd_lint(args: argparse.Namespace) -> int:
-    """Advisory write-time pass over the lines one edit added.
-
-    Two modes because two audiences. A named path is a person asking whether
-    this file is all right: findings are a failure, and a path that cannot be
-    examined is refused at 2 rather than skipped, because a skip prints
-    nothing and exits 0, which is a clean result that measured nothing.
-    ``--hook`` is a machine telling an agent something mid-write: it always
-    exits 0, because a lint that can block a write is a lint somebody
-    disables.
-    """
+    """Named scans can refuse; the hook reports but never blocks a write."""
     if args.hook:
         try:
+            if args.all or args.paths:
+                raise WriteTimeError("--hook takes its file from stdin and is always incremental")
             target = hook_target(hook_payload(sys.stdin))
             if target is None:
                 return 0
             settings = _settings(args)
-            # The guard is the project's own declared document set, not a
-            # hard-coded ``.md``. There is no cheaper pre-filter available:
-            # this repository declares ``.py`` as a document, so skipping
-            # source files to save the config load would skip real claims,
-            # and a pass that silently does not apply is the clean result
-            # that measured nothing. The cost is the config load, ~50 ms,
-            # paid on every write.
-            if Path(target).suffix not in _lint_suffixes(settings):
+            path = Path(target).expanduser().absolute()
+            if not in_scope(settings.root, path, _lint_suffixes(settings), settings.exclude):
                 return 0
-            nudges, basis = nudge_file(
-                settings.root, Path(target),
-                suffixes=_lint_suffixes(settings),
-                resolve_in=settings.resolve_in,
-            )
-        except (WriteTimeError, ConfigError) as exc:
+            nudges, basis = _lint_file(args, settings, path)
+        except (WriteTimeError, ConfigError, ClaimsError, BaselineError) as exc:
             emit_hook(f"kinemata lint could not run: {exc}")
             return 0
         if nudges:
             emit_hook("kinemata lint (advisory; nothing was blocked)\n"
-                     + render(nudges, basis))
+                      + render(nudges, basis))
         return 0
-
     if not args.paths:
         print("error: lint needs a path, or --hook", file=sys.stderr)
         return 2
     settings = _settings(args)
-    suffixes = _lint_suffixes(settings)
     failures = 0
+    refused = False
     for raw in args.paths:
         try:
-            nudges, basis = nudge_file(
-                settings.root, Path(raw), suffixes=suffixes,
-                resolve_in=settings.resolve_in,
-            )
-        except WriteTimeError as exc:
+            nudges, basis = _lint_file(args, settings, Path(raw).expanduser().absolute())
+        except (WriteTimeError, ClaimsError, BaselineError) as exc:
             print(f"error: {exc}", file=sys.stderr)
-            return 2
+            refused = True
+            continue
         print(render(nudges, basis))
-        failures += sum(1 for item in nudges if item.severity == "finding")
-    return 1 if failures else 0
+        failures += sum(item.severity == "finding" for item in nudges)
+    return 2 if refused else 1 if failures else 0
 
 
-def _lint_suffixes(settings) -> frozenset:
-    """What this project already calls a document. Nothing new is invented.
+def _lint_suffixes(settings: Settings) -> frozenset[str]:
+    """Document selection is ``suffixes``; ``file_suffixes`` names cite targets."""
+    return frozenset(settings.claim_suffixes)
 
-    ``[claims] file_suffixes`` is the declaration of which files carry prose
-    claims. Re-declaring a lintable set here would be a second carrier of the
-    same decision, and the two would drift exactly like two resolvers would.
+
+def _lint_file(args: argparse.Namespace, settings: Settings, path: Path):
+    nudges, basis = nudge_file(
+        settings.root, path, suffixes=_lint_suffixes(settings),
+        file_suffixes=settings.claim_file_suffixes, resolve_in=settings.resolve_in,
+        exclude=settings.exclude, historical=settings.historical,
+        boards=settings.lint_boards, all_lines=args.all,
+    )
+    relative = relative_path(settings.root, path)
+    if path.suffix == ".md" and relative is not None and excluded(relative, settings.lint_boards):
+        nudges.extend(_lint_board(args, settings, relative))
+        basis += "; declared board registries checked over the whole board"
+    return nudges, basis
+
+
+def _lint_board(args: argparse.Namespace, settings: Settings, relative: str) -> list[Nudge]:
+    """Host the existing registry check, not a parser for its printed output.
+
+    A missing heading must be judged over that registry's whole declared scope,
+    not a file narrowing that hides the other document which owns the heading.
+    Only findings at the edited board are surfaced; accepted findings retain
+    the gate's baseline and attestation interpretation.
     """
-    declared = frozenset(settings.claim_suffixes)
-    return declared or DEFAULT_LINT_SUFFIXES
+    reports = []
+    for registry in settings.registries:
+        if args.registry and registry.name != args.registry:
+            continue
+        suffixes = member(registry, "suffixes") or settings.suffixes
+        only = tuple(member(registry, "only"))
+        if ".md" not in suffixes or (only and not excluded(relative, only)):
+            continue
+        reports.append((registry.name, review(
+            registry, settings.root, suffixes=suffixes, exclude=settings.exclude,
+            own_files=settings.own_files, max_sites=_max_sites(args, settings),
+            partners=settings.distinct,
+        )))
+    if not reports:
+        return []
+    baseline = _baseline(settings)
+    split = baseline.split(_strong(reports), scope=[name for name, _ in reports])
+    nudges = [Nudge(hit.path, hit.line, hit.entry_id,
+                    f"{name}: {hit.text.strip()}", "finding", "registry")
+              for name, hit in split.new if hit.path == relative]
+    if baseline.exists and baseline.lapsed():
+        nudges.append(Nudge(relative, 1, "baseline",
+                            f"accepted debt lapsed on {baseline.expired()}",
+                            "finding", "baseline"))
+    for item in split.unused:
+        if item.path == relative and not still_written(item, settings.root):
+            nudges.append(Nudge(relative, 1, item.entry_id,
+                                "attestation vouches for text that is gone",
+                                "finding", "attestation"))
+    for name, report in reports:
+        nudges.extend(Nudge(relative, 1, name, message, "finding", "unscoped")
+                      for message in report.unscoped)
+    return nudges
 
 
 def cmd_boundary(args: argparse.Namespace) -> int:
@@ -3402,6 +3442,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="advisory: a citation added by this edit that "
                                "cannot be followed (never blocks a write)")
     lnt.add_argument("paths", nargs="*", help="files to lint explicitly")
+    lnt.add_argument("--all", action="store_true",
+                     help="audit the whole named file instead of changes against HEAD")
     lnt.add_argument("--hook", action="store_true",
                      help="read a PostToolUse JSON payload on stdin; always exits 0")
     lnt.set_defaults(func=cmd_lint)

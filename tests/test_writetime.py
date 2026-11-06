@@ -100,12 +100,13 @@ def test_a_range_is_checked_at_its_end(repo):
     assert "lines 1-99 are past the end" in nudges[0].message
 
 
-def test_a_bare_name_is_advisory_until_the_project_says_where_to_look(repo):
-    """A file that exists, but not at ``root/<name>``, needs the index to find.
+def test_a_bare_name_uses_the_projects_shared_fallback_index(repo):
+    """The initial lint deliberately omitted the primary-root index.
 
-    No index means no candidates, and no candidates is not evidence that the
-    citation lies -- the target may simply live somewhere we were never told to
-    look. So it is advisory, never a finding.
+    The adopter's supplied bare-name fixture demonstrated that this lost real
+    coverage, not just a speed optimization. The approved repair shares the
+    gate's lazy fallback; resolve_in is for additional trees, not permission to
+    look inside the project itself.
     """
     (repo / "widgets").mkdir(exist_ok=True)
     (repo / "widgets" / "thing.py").write_text("x = 1\n")
@@ -113,7 +114,7 @@ def test_a_bare_name_is_advisory_until_the_project_says_where_to_look(repo):
     git(repo, "commit", "-qm", "add widgets")
     append(repo, "docs/notes.md", "See `thing.py:99` by name only.\n")
     nudges, _ = lint(repo, resolve_in=())
-    assert [item.severity for item in nudges] == ["advisory"]
+    assert [item.severity for item in nudges] == ["finding"]
 
 
 def test_a_declared_root_makes_a_scoped_path_a_finding(repo):

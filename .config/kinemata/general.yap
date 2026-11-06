@@ -285,6 +285,9 @@ gate:
   - command: "kinemata baseline"
     note: "what the gate already accepts, printed without --record"
 
+  - command: "kinemata lint --all README.md"
+    note: "exercise whole-file lint; a clean tracked file has no incremental lines"
+
   - command: "kinemata confirm"
     note: "the writer, dry run. --write is deliberately not run unattended"
 

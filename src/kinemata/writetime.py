@@ -1,214 +1,189 @@
-"""The write-time advisory pass: catch a record that is false the moment it is written.
+"""Write-time reminders over the same citation rules the claims gate uses.
 
-A check-time gate catches a record that went false. This catches one that was
-never true -- a line number typed past the end of a file that was shorter than
-the author thought -- while the author still has the file open and the
-correction costs one edit.
+The first implementation reused the extractor but skipped the document filters
+and built a second index. The adopter's actual fixtures exposed the difference:
+raw prose citations vanished, fenced examples were reported, and sibling-root
+candidates resolved to nonexistent files. Sharing a few function names was not
+sharing the check. Context, candidate origins and judgment must travel together.
 
-⚑ **This module is an adapter, not an implementation, and that is the whole
-design.** Every judgement about what a citation *is*, and whether the line it
-names exists, is delegated to the same functions :func:`kinemata.claims.verify`
-calls: :func:`~kinemata.claims._path_claims` extracts,
-:func:`~kinemata.claims._line_span` splits the span,
-:func:`~kinemata.claims._within_path` falsifies it. **A faster second
-implementation of any of those is forbidden by the reason this module exists.**
-The decision to build it at all was made on carrier count, not on speed: two
-resolvers of one path is the defect, and a shell reimplementation bought for a
-few milliseconds would put it back inside our own house, where it would look
-unified while drifting. If this is ever too slow the fix is to make the shared
-resolver faster, not to fork it here.
-
-It is **advisory in hook mode and always exits 0.** A lint that can block a
-write is a lint somebody disables, and a disabled lint is worse than no lint
-because it was adopted. The catch stays where it was: :func:`kinemata.claims.verify`
-falsifies the same claim at check time, and only that half can refuse.
+The hook is advisory and cannot replace a gate. It shortens the interval between
+writing a false record and correcting it; the gate also sees later drift.
 """
-
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .claims import FILE_SUFFIXES, Tree, _line_span, _path_claims, _within_path
+from .claims import (
+    FILE_SUFFIXES,
+    ClaimsError,
+    _line_documentation,
+    _line_span,
+    _path_claims,
+    _path_tree,
+    _settled_path,
+    _within_path,
+)
+from .exclusion import excluded
+from .prose import CODE_SPAN
 
-#: What gets linted when a project has not said. A records lint over source
-#: files is the wrong tool: the failure lives in prose.
 DEFAULT_SUFFIXES = frozenset({".md"})
+GIT_TIMEOUT = 5
+DIFF_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+BOARD_ROW = re.compile(r"^\s*- \[ \] (.*)")
+CARDINAL_WORDS = frozenset(
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty dozen".split()
+)
+HEADLINE_TOKENS = re.compile(r"[A-Za-z0-9_.#%\-]+")
+IDENTIFIERS = tuple(re.compile(pattern, re.I) for pattern in (
+    r"^[A-Za-z_][A-Za-z0-9_]*[0-9][A-Za-z0-9_]*$",
+    r"^v?[0-9]+\.[0-9]+",
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+    r"^[A-Za-z0-9]+-[A-Za-z]",
+    r"^#[0-9]+$",
+    r"^[0-9]+(?:st|nd|rd|th|s|ms|k|m|g|kb|mb|gb|%)$",
+))
+SECTION_NUMBER = re.compile(r"§+[0-9]+[A-Za-z]?")
+CLOCK_TIME = re.compile(r"[0-9]+:[0-9]{2}(?::[0-9]{2})?")
+DIGIT = re.compile(r"[0-9]")
 Severity = Literal["finding", "advisory"]
 
 
 @dataclass(frozen=True)
 class Nudge:
-    """One thing worth telling the author, about a line they just added."""
+    """A check and its source location; transport does not supply the verdict."""
 
     path: str
     line: int
     token: str
     message: str
     severity: Severity
+    check: str = "citation-rot"
 
     def __str__(self) -> str:
-        return f"{self.path}:{self.line}  [{self.severity}]  {self.token}: {self.message}"
+        return (f"{self.path}:{self.line}  [{self.severity}] [{self.check}]  "
+                f"{self.token}: {self.message}")
 
 
 class WriteTimeError(Exception):
-    """The write-time pass could not run and must say so rather than stay silent."""
+    """An in-scope check could not run; not a clean scan."""
 
 
 def _git(where: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ("git", *arguments), cwd=where, capture_output=True, text=True, check=False,
-    )
+    try:
+        return subprocess.run(
+            ("git", "--no-optional-locks", *arguments), cwd=where,
+            capture_output=True, text=True, check=False, timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WriteTimeError(f"{where}: cannot ask git ({exc})") from exc
 
 
 def _repository_of(path: Path) -> Path | None:
-    """The repository that actually tracks this file, **asked from the file.**
-
-    ⚑ **Asked from the file, never from the project root, and this is the bug
-    our adopter hit first.** Their ``~/canon`` was not a repo; the directories
-    under it were symlinks into one. Asking git at the root made every diff come
-    back empty against a tree that tracked nothing, the whole-file fallback fired,
-    and the hook reported every line as if newly added. It looked like a very
-    noisy linter. It was a linter with its narrowing silently turned off, and
-    the tempting fix -- loosening it -- was exactly wrong.
-
-    So the change base is found by resolving the file and asking where *it*
-    lives. The scope guard stays on the logical path: two different paths answer
-    two different questions and must not share a root.
-    """
-    real = path.resolve()
-    result = _git(real.parent, "rev-parse", "--show-toplevel")
-    if result.returncode != 0:
+    """Ask git at the real file, not a logical parent holding links into a repo."""
+    result = _git(path.resolve().parent, "rev-parse", "--show-toplevel")
+    if result.returncode == 0:
+        return Path(result.stdout.strip())
+    if "not a git repository" in result.stderr:
         return None
-    return Path(result.stdout.strip())
+    raise WriteTimeError(f"{path}: git discovery failed ({result.stderr.strip()})")
 
 
-def added_lines(path: Path) -> tuple[dict[int, str], str]:
-    """The lines this edit added, numbered as the reader will number them.
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise WriteTimeError(f"{path}: cannot read for linting ({exc})") from exc
 
-    **Added lines only, because a hook that re-reports old findings is noise**,
-    and noise on every write trains the reader to skip the output -- worse than
-    no check, because the check still shows up in the config as coverage.
 
-    Added-lines-only is not a precision feature. It is a **responsibility**
-    feature: it attaches the message to the person who can act on it right
-    now. Every fallback below loses that property, so each one says so in the
-    basis string rather than degrading quietly.
+def added_lines(path: Path, *, source: str | None = None, all_lines: bool = False
+                ) -> tuple[dict[int, str], str]:
+    """Changes against HEAD, including staged additions, never just the index.
 
-    * **Not under version control.** Every line is new as far as anything here
-      can tell, so the whole file is linted.
-    * **Untracked.** First write of a file in a tracked tree; same answer,
-      different reason, both worth naming.
-    * **Tracked with no change.** Nothing was added, so nothing is reported.
-      Returning the whole file here would report a file that was only read.
+    Whole-file fallbacks state the lost attribution. No changes is not a reason
+    to widen a tracked file to every line. Hunk parsing starts after the header,
+    so content beginning with ``++`` is not mistaken for a filename header.
     """
+    source = _read(path) if source is None else source
+    whole = dict(enumerate(source.splitlines(), 1))
+    if all_lines:
+        return whole, "WHOLE FILE: explicit --all audit"
     repository = _repository_of(path)
     if repository is None:
-        return _all_lines(path), (
-            "WHOLE FILE: nothing to diff against (not under version control). "
-            "Findings here are not necessarily yours."
-        )
-    inside = path.resolve().relative_to(repository)
+        return whole, ("WHOLE FILE: not under version control. "
+                       "Findings here are not necessarily yours.")
+    inside = path.resolve().relative_to(repository.resolve())
     tracked = _git(repository, "ls-files", "--error-unmatch", "--", str(inside))
-    if tracked.returncode != 0:
-        return _all_lines(path), (
-            f"WHOLE FILE: untracked in {repository}. Findings here are not "
-            "necessarily yours."
-        )
-    diff = _git(repository, "diff", "--no-color", "--unified=0", "--", str(inside))
-    if diff.returncode != 0:
-        raise WriteTimeError(
-            f"{path}: git diff failed ({diff.stderr.strip()}); nothing was linted"
-        )
+    head = _git(repository, "rev-parse", "--verify", "--quiet", "HEAD")
+    if tracked.returncode == 1 or head.returncode == 1:
+        why = "untracked" if tracked.returncode == 1 else "repository has no HEAD"
+        return whole, f"WHOLE FILE: {why}. Findings here are not necessarily yours."
+    if tracked.returncode or head.returncode:
+        raise WriteTimeError(f"{path}: cannot determine git change base")
+    diff = _git(repository, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                "--no-renames", "--unified=0", "HEAD", "--", str(inside))
+    if diff.returncode:
+        raise WriteTimeError(f"{path}: git diff failed ({diff.stderr.strip()})")
     lines: dict[int, str] = {}
-    position = 0
+    position: int | None = None
     for raw in diff.stdout.splitlines():
-        if raw.startswith("@@"):
-            marker = raw.split("+", 1)[1].split("@@", 1)[0].strip()
-            position = int(marker.split(",")[0]) - 1
-        elif raw.startswith("+++"):
+        hunk = DIFF_HUNK.match(raw)
+        if hunk:
+            position = int(hunk.group(1))
+        elif position is None or raw.startswith("\\"):
             continue
         elif raw.startswith("+"):
-            position += 1
             lines[position] = raw[1:]
-        elif raw.startswith("-"):
-            continue
-        else:
+            position += 1
+        elif not raw.startswith("-"):
             position += 1
     return lines, "added lines only"
 
 
-def _all_lines(path: Path) -> dict[int, str]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise WriteTimeError(f"{path}: cannot read for linting ({exc})") from exc
-    return {number: line for number, line in enumerate(text.splitlines(), 1)}
+def relative_path(root: Path, path: Path) -> str | None:
+    """Logical membership first; resolved aliases can still name the same file."""
+    logical_root = Path(os.path.abspath(root.expanduser()))
+    logical_path = Path(os.path.abspath(path.expanduser()))
+    for target, base in ((logical_path, logical_root),
+                         (logical_path.resolve(), logical_root.resolve())):
+        try:
+            return target.relative_to(base).as_posix()
+        except ValueError:
+            continue
+    return None
 
 
-def _index_under(base: Path) -> tuple[set[str], set[str]]:
-    """Files and directories under ``base``, labeled with ``base``'s own name.
-
-    Indexed twice over in the caller, bare and under the label, because notes
-    beside a tree call it by its own name rather than by its path from here, and
-    an index of only the inside of it reports the reference dead.
-    """
-    files: set[str] = set()
-    directories: set[str] = set()
-    for here, names, dirs in _walk(base):
-        relative = here.relative_to(base).as_posix()
-        for name in names:
-            files.add(name if relative == "." else f"{relative}/{name}")
-        for name in dirs:
-            directories.add(name if relative == "." else f"{relative}/{name}")
-    return files, directories
+def in_scope(root: Path, path: Path, suffixes, exclude=()) -> bool:
+    """No file read: hooks ignore writes outside the project's declared scope."""
+    relative = relative_path(root, path)
+    return (relative is not None and path.suffix in suffixes
+            and not excluded(relative, exclude))
 
 
-def _walk(base: Path):
-    try:
-        entries = sorted(base.iterdir(), key=lambda item: item.name)
-    except OSError:
-        return
-    files = [item.name for item in entries if item.is_file()]
-    dirs = [item.name for item in entries if item.is_dir() and not item.is_symlink()]
-    yield base, files, dirs
-    for item in entries:
-        if item.is_dir() and not item.is_symlink():
-            yield from _walk(item)
-
-
-def _tree(root: Path, resolve_in: tuple[str, ...]) -> Tree:
-    """A tree that answers exact paths from disk and says nothing about bare names.
-
-    :meth:`kinemata.claims.Tree.candidates` asks the filesystem first, so an
-    exactly spelled path costs one ``exists`` and never touches the index. With
-    the index left empty a bare basename finds no candidates, and the caller
-    reports it as advisory rather than wrong -- the same split
-    :func:`kinemata.claims.verify` reaches by indexing everything, arrived at
-    by *not* paying for the walk.
-
-    Declaring ``resolve_in`` buys the index back, scoped: a project that wants a
-    cite by bare name to be a finding says where the name is to be found.
-    """
-    roots = [root]
-    files: set[str] = set()
-    directories: set[str] = set()
-    for other in resolve_in:
-        extra = (root / other).resolve()
-        if not extra.is_dir():
-            raise WriteTimeError(
-                f"resolve_in names {other!r}, which is not a directory here ({extra})"
-            )
-        roots.append(extra)
-        scoped_files, scoped_directories = _index_under(extra)
-        label = extra.name
-        files |= scoped_files | {f"{label}/{rel}" for rel in scoped_files}
-        directories |= scoped_directories | {f"{label}/{rel}" for rel in scoped_directories}
-    return Tree(root=root, files=files, directories=directories, roots=tuple(roots))
+def _headline(line: str) -> str | None:
+    row = BOARD_ROW.match(line)
+    if row is None:
+        return None
+    head = row.group(1)
+    if "**" in head:
+        head = head.split("**", 1)[1].split("**", 1)[0]
+    head = CODE_SPAN.sub("", head)
+    head = SECTION_NUMBER.sub("", head)
+    head = CLOCK_TIME.sub("", head)
+    for token in HEADLINE_TOKENS.findall(head):
+        token = token.strip(".")
+        if not token or any(pattern.search(token) for pattern in IDENTIFIERS):
+            continue
+        if DIGIT.search(token) or token.lower() in CARDINAL_WORDS:
+            return token
+    return None
 
 
 def nudge_file(
@@ -216,74 +191,67 @@ def nudge_file(
     path: Path,
     *,
     suffixes: frozenset[str] = DEFAULT_SUFFIXES,
+    file_suffixes: tuple[str, ...] = (),
     resolve_in: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
+    historical: tuple[str, ...] = (),
+    boards: tuple[str, ...] = (),
+    all_lines: bool = False,
 ) -> tuple[list[Nudge], str]:
-    """Every citation this edit added that cannot be followed.
+    """Read context once, then judge only the selected source line numbers.
 
-    Only ``path:N`` shapes are judged. A plain path claim asserts that a file
-    exists, which is the check-time question and needs the whole tree to answer
-    honestly. A line number is falsifiable against one file, which is why it is
-    the thing worth checking while the file is open.
-
-    ⚑ **Two different suffix questions, and mixing them was the first bug here.**
-    ``suffixes`` says which files this lints -- prose, not source. The
-    extractor's set says what looks like a *file* inside a token, and
-    :func:`kinemata.claims.verify` builds that as ``FILE_SUFFIXES`` union the
-    project's declaration. Passing the document set to the extractor instead
-    made every ``thing.py:99`` citation invisible, because ``.py`` is not a
-    document suffix here. Same word, two jobs.
+    Document suffixes select what to read; target suffixes extend which tokens
+    name files. The two declarations have different jobs and cannot be merged.
     """
+    path = path.expanduser().absolute()
+    relative = relative_path(root, path)
+    if relative is None:
+        raise WriteTimeError(f"{path}: outside the configured project root {root}")
     if path.suffix not in suffixes:
-        raise WriteTimeError(
-            f"{path}: not a document this lints (declared: "
-            f"{', '.join(sorted(suffixes))})"
-        )
-    lines, basis = added_lines(path)
-    if not lines:
+        raise WriteTimeError(f"{path}: not a document this lints")
+    if excluded(relative, exclude):
+        raise WriteTimeError(f"{path}: excluded from the configured document scope")
+    source = _read(path)
+    changed, basis = added_lines(path, source=source, all_lines=all_lines)
+    if not changed:
         return [], basis
-    tree = _tree(root, resolve_in)
-    known = FILE_SUFFIXES | {str(item) for item in suffixes}
-    relative = _show(root, path)
+    try:
+        tree = _path_tree(root, resolve_in).at(path)
+    except ClaimsError as exc:
+        raise WriteTimeError(str(exc)) from exc
+    document = _line_documentation(source, path.suffix).splitlines()
+    known = FILE_SUFFIXES | set(file_suffixes)
+    board = path.suffix == ".md" and excluded(relative, boards)
+    historic = excluded(relative, historical)
     nudges: list[Nudge] = []
-    for number in sorted(lines):
-        for token in _path_claims(lines[number],
-                          file_suffixes=known):
-            span = _line_span(token)
-            if span is None:
-                continue
-            if not tree.candidates(span[0]):
-                # Absence of a file is not evidence of a bad citation: the
-                # target may live outside every tree we were told about.
-                nudges.append(Nudge(relative, number, token,
-                                   "names no file we can see", "advisory"))
-                continue
-            complaint = _within_path(token, tree)
-            if complaint:
-                nudges.append(Nudge(relative, number, token, complaint, "finding"))
+    for number in sorted(changed):
+        line = document[number - 1] if number <= len(document) else ""
+        previous = document[number - 2] if number > 1 else ""
+        if not historic:
+            for token in _path_claims(line, previous, file_suffixes=known):
+                span = _line_span(token)
+                if span is None:
+                    continue
+                if not tree.candidates(span[0]) or not _settled_path(token, tree, path):
+                    nudges.append(Nudge(relative, number, token,
+                                        "names no readable file we can check", "advisory",
+                                        "citation-unresolved"))
+                    continue
+                complaint = _within_path(token, tree)
+                if complaint:
+                    nudges.append(Nudge(relative, number, token, complaint, "finding"))
+        token = _headline(line) if board else None
+        if token:
+            nudges.append(Nudge(relative, number, token,
+                                "headline asserts a count; state the property, not the tally",
+                                "finding", "headline-count"))
     return nudges, basis
 
 
-def _show(root: Path, path: Path) -> str:
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return path.as_posix()
-
-
 def render(nudges: list[Nudge], basis: str) -> str:
-    """One line per nudge, with the advice attached, and the basis always visible.
-
-    The basis line is not decoration. A whole-file fallback has to be readable
-    as a whole-file fallback, or a degraded check is mistaken for a strict one.
-    """
-    rows = []
-    for item in nudges:
-        advice = ("cite the symbol or the heading, not the line"
-                 if item.severity == "finding" else "check the path, or cite by name")
-        rows.append(f"  {item}  => {advice}")
-    findings = sum(1 for item in nudges if item.severity == "finding")
-    advisories = len(nudges) - findings
-    rows.append(f"  ({basis}; {findings} finding(s), {advisories} advisory)")
+    rows = [f"  {item}" for item in nudges]
+    findings = sum(item.severity == "finding" for item in nudges)
+    rows.append(f"  ({basis}; {findings} finding(s), {len(nudges) - findings} advisory)")
     return "\n".join(rows)
 
 
@@ -304,7 +272,6 @@ def hook_payload(stream) -> dict:
 
 
 def hook_target(data: dict) -> str | None:
-    """The file this write touched, whichever key the tool used."""
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
@@ -316,20 +283,8 @@ def hook_target(data: dict) -> str | None:
 
 
 def emit_hook(message: str) -> None:
-    """Emit the field the model actually reads, and the one the human does.
-
-    ``systemMessage`` alone reaches the human and never the agent. A lint that
-    fires correctly for four sessions while nobody acts on it is the failure
-    this function exists to prevent.
-    """
-    json.dump(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": message,
-            },
-            "systemMessage": message,
-        },
-        sys.stdout,
-    )
+    """The agent reads additionalContext; systemMessage alone is insufficient."""
+    json.dump({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                     "additionalContext": message},
+               "systemMessage": message}, sys.stdout)
     sys.stdout.write("\n")

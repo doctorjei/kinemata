@@ -65,7 +65,13 @@ from pathlib import Path, PurePosixPath
 from . import stamps
 from .bypass import GIT_DIR, Bypass, _tree, _walk, git_ignored
 from .exclusion import excluded
-from .prose import DOCUMENTATION_FILTERS, ILLUSTRATION, ILLUSTRATION_FILTERS
+from .prose import (
+    CODE_SPAN,
+    DOCUMENTATION_FILTERS,
+    ILLUSTRATION,
+    ILLUSTRATION_FILTERS,
+    outside_fenced_blocks,
+)
 from .signatures import (
     SOURCE_SUFFIXES,
     Index,
@@ -177,15 +183,11 @@ EXAMPLE_STEM = re.compile(r"(^|/)[a-z]\.[a-z]+$")
 #: ``%`` joined them after a Windows ``%APPDATA%\\httpie\\config.json`` in
 #: httpie's documentation was reported as a dead path in httpie's own tree.
 #:
-#: **This skip is silent and stays silent, re-examined 2026-09-19 against the
-#: negation count and deliberately not given one.** An adopter noticed the
-#: asymmetry -- a ``~/`` spelling would have made their failing header pass --
-#: and declined to use it, on the grounds that going green by hiding from the
-#: checker is not the same as going green. They were right about their header
-#: and the asymmetry is not the same shape: a token starting with one of these
-#: **was never a claim about this tree**, which is a classification, where a
-#: negated token *was* one and prose withdrew it. Counting a claim that never
-#: existed would put a number on every absolute path in every document.
+#: Plain external paths remain outside the project's existence claims. Numeric
+#: citations are the explicit exception: the records-lint adopter already checks
+#: existing local home/absolute targets, and skipping those lost real coverage.
+#: An unavailable external target is unsettled, not proof of a false citation;
+#: :func:`_settled_path` also prevents confirmation from dating that silence.
 EXTERNAL_PREFIXES = ("~", "/", "#", "@", "$", "%")
 
 #: A backslash means this is not a path *here*: a Windows path, which cannot be
@@ -283,6 +285,14 @@ FILE_SUFFIXES = frozenset({
 #:
 #: The token is group 2; group 1 is the delimiter.
 _BACKTICKED = re.compile(r"(`+)([^`\s]+)\1")
+#: Bare *numeric citations*, not arbitrary bare filenames. The first positive
+#: case in the adopting records-lint suite has no backticks; requiring them
+#: silently lost the very pointer that motivated the write-time check.
+BARE_LINE_CLAIM = re.compile(
+    r"(?<![\w./~@:\\-])"
+    r"((?:~/|/)?[\w.…+\-][\w./…+~\-]*\.[A-Za-z][A-Za-z0-9]*"
+    r":[0-9]+(?:-[0-9]+)?)(?![\w:\-])"
+)
 #: The bracket text is captured as well as the target, so that
 #: :func:`_link_claims` can tell a link from something that merely precedes a
 #: parenthesis. It is group 1; the target is group 2.
@@ -505,6 +515,28 @@ class Tree:
     #: draw, for the same reason: *not asked* and *asked and found nothing* are
     #: different answers and only one of them is a failure.
     signatures: Index | None = None
+    #: Every indexed spelling keeps its actual origin. Reconstructing a sibling
+    #: root's matches under ``root`` produced nonexistent candidates, so a line
+    #: citation resolved but could never be counted and silently passed.
+    locations: dict[str, set[Path]] = field(default_factory=dict)
+    pending_roots: tuple[Path, ...] = ()
+    indexed_roots: set[Path] = field(default_factory=set)
+    document: Path | None = None
+
+    def at(self, document: Path) -> Tree:
+        """One document's context over the same shared, lazy index."""
+        return replace(self, document=document)
+
+    def _load_indexes(self) -> None:
+        for base in self.pending_roots:
+            if base in self.indexed_roots:
+                continue
+            files, directories = _index(base, git_ignored(base))
+            for relative in files | directories:
+                actual = base / relative
+                for spelling in (relative, f"{base.name}/{relative}"):
+                    self.locations.setdefault(spelling, set()).add(actual)
+            self.indexed_roots.add(base)
 
     def resolves(self, claim: str) -> bool:
         """Is this path in the tree, however the document chose to anchor it?
@@ -541,33 +573,37 @@ class Tree:
     def candidates(self, claim: str) -> set[Path]:
         """Every path in the tree this claim could name, however it anchored it.
 
-        The same five fallbacks :meth:`resolves` has always walked, in the same
-        order and answering the same question, **returning what they found rather
-        than whether they found it** -- a line citation has to be measured
-        against a file, and "the path resolves" is not a file.
+        Exact local addresses never fall back to unrelated names. Relative
+        paths are tried beside the document and under the declared roots before
+        consulting the lazy index. Its aliases retain real candidate origins;
+        an explicit ellipsis additionally permits a basename suffix match.
 
-        The disk pass short-circuits the way ``any`` did, so the ordinary case --
-        a path spelled exactly -- costs one ``exists`` per root and no walk of
-        the index at all.
+        Return the files, not just whether a spelling resolved: a line citation
+        must be measured against the actual candidate, and a ghost path in an
+        index cannot supply that evidence.
         """
         target = _anchor(claim)
         if not target:
             return set()
+        if _external_file(target):
+            # A local absolute address is exact. An absent one must not fall
+            # back to an unrelated same-named file in the project's index.
+            hit = Path(target).expanduser()
+            return {hit} if hit.exists() else set()
         found: set[Path] = set()
-        # On disk beats the index. Exclusions say which documents to *read* they
-        # must not decide what exists. :shown:`corpus/` is gitignored here and
-        # 39 MB of it is sitting right there, so a note describing it is telling
-        # the truth -- and reporting that is how a checker loses its reader. The
-        # role marks it: naming it as a claim would make this comment resolve in
-        # this tree and fail in every clone, which is what it did until
-        # 2026-09-15.
-        for base in self.roots or (self.root,):
+        # Exclusions select documents, not what exists. Direct filesystem
+        # resolution deliberately also sees ignored material cited honestly.
+        bases = list(self.roots or (self.root,))
+        if self.document is not None:
+            bases.insert(0, self.document.parent)
+        for base in bases:
             hit = base / target
             if hit.exists():
                 found.add(hit)
         if found:
             return found
-        everything = self.files | self.directories
+        self._load_indexes()
+        everything = self.files | self.directories | self.locations.keys()
         suffix = "/" + target
         prefix = target + "/"
         basename = "/" not in target
@@ -578,7 +614,19 @@ class Tree:
                 or known.startswith(prefix)
                 or (basename and PurePosixPath(known).name == target)
             ):
-                found.add(self.root / known)
+                found.update(self.locations.get(known, {self.root / known}))
+        if found:
+            return found
+        # Explicit elision permits a basename suffix, never a fuzzy match of
+        # an ordinary spelling. Both ellipsis forms are in the adopter's suite.
+        tail = PurePosixPath(target).name
+        abbreviated = tail.startswith(("…", "..."))
+        if abbreviated:
+            tail = tail.removeprefix("…").removeprefix("...")
+            if tail:
+                for known in everything:
+                    if PurePosixPath(known).name.endswith(tail):
+                        found.update(self.locations.get(known, {self.root / known}))
         return found
 
 
@@ -974,6 +1022,38 @@ def _line_span(token: str) -> tuple[str, int, int] | None:
     return match.group("path"), first, int(last) if last is not None else first
 
 
+def _external_file(target: str) -> bool:
+    """An explicit address on this machine, not an environment-variable guess."""
+    return target.startswith(("~/", "/"))
+
+
+def _path_tokens(line: str) -> Iterator[tuple[str, int, int]]:
+    """Full code-span tokens plus bare numeric cites outside code/URL/remote text.
+
+    Do not search inside a code expression merely because it contains a path:
+    the expression may be illustrating the parser that reads that very path.
+    Positions survive for the existing clause-local negation test.
+    """
+    quoted = [(match.group(2), match.start(), match.end())
+              for match in _BACKTICKED.finditer(line)]
+    spans = [(match.start(), match.end()) for match in CODE_SPAN.finditer(line)]
+    tokens = list(quoted)
+    for match in BARE_LINE_CLAIM.finditer(line):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
+        # Check the surrounding whitespace-delimited address so a regex match
+        # starting halfway through a URL, SSH remote or Windows path is not a
+        # local citation with its disqualifying prefix accidentally removed.
+        left = re.search(r"\S*$", line[:match.start()])
+        right = re.match(r"\S*", line[match.end():])
+        surrounding = ((left.group() if left else "") + match.group(1)
+                       + (right.group() if right else ""))
+        if any(marker in surrounding for marker in (SCHEME, REMOTE_MARKER, WINDOWS_SEPARATOR)):
+            continue
+        tokens.append((match.group(1), match.start(), match.end()))
+    yield from sorted(tokens, key=lambda item: item[1])
+
+
 def _path_claims(
     line: str,
     previous: str = "",
@@ -981,9 +1061,12 @@ def _path_claims(
     *,
     muted: list[tuple[str, Negation]] | None = None,
 ) -> Iterator[str]:
-    for match in _BACKTICKED.finditer(line):
-        token = match.group(2)
-        if SCHEME in token or token.startswith(EXTERNAL_PREFIXES):
+    for token, start, end in _path_tokens(line):
+        span = _line_span(token)
+        target = span[0] if span is not None else token
+        if SCHEME in token or (
+            token.startswith(EXTERNAL_PREFIXES) and not (span and _external_file(target))
+        ):
             continue
         if WINDOWS_SEPARATOR in token:
             continue
@@ -991,8 +1074,6 @@ def _path_claims(
         # so the shape tests below read the **file** half and the whole token is
         # what gets yielded. Testing `errors.py:5` as written is what dropped
         # every line citation there was; see :data:`LINE_CLAIM`.
-        span = _line_span(token)
-        target = span[0] if span is not None else token
         # The last clause: a suffix the *project* declared is one it has already
         # said names a file, so the collision this rule guards against cannot
         # arise. Without it a container definition carrying a dotted project
@@ -1021,7 +1102,7 @@ def _path_claims(
             continue
         if PLACEHOLDER.search(target) or EXAMPLE_STEM.search(target):
             continue
-        negation = _negated(line, match.start(), match.end(), previous)
+        negation = _negated(line, start, end, previous)
         if negation:
             # Discussed, not asserted -- and recorded on the way past, cause and
             # all. This is the only filter here that drops a token the extractor
@@ -1116,7 +1197,18 @@ def _url_claims(
 
 
 def _resolve_path(text: str, tree: Tree, document: Path) -> bool:
-    return tree.resolves(text.split(":", 1)[0])
+    target = text.split(":", 1)[0]
+    # Absence of an external local file is unavailable evidence, not a missing
+    # project file. Keep it unsettled through the separate confirmation test.
+    return ((_line_span(text) is not None and _external_file(target))
+            or tree.at(document).resolves(target))
+
+
+def _settled_path(text: str, tree: Tree, document: Path) -> bool:
+    if _line_span(text) is None:
+        return True
+    target = text.split(":", 1)[0]
+    return any(_line_count(path) is not None for path in tree.at(document).candidates(target))
 
 
 def _line_count(path: Path) -> int | None:
@@ -1586,7 +1678,8 @@ class ClaimKind:
 
 #: Adding a kind is a row here. The verification loop never learns their names.
 CLAIM_KINDS: tuple[ClaimKind, ...] = (
-    ClaimKind("path", _path_claims, _resolve_path, within=_within_path),
+    ClaimKind("path", _path_claims, _resolve_path,
+              settled=_settled_path, within=_within_path),
     ClaimKind("link", _link_claims, _resolve_link),
     ClaimKind(
         "commit", _commit_claims, _resolve_commit,
@@ -1739,6 +1832,37 @@ def _index(root: Path, exclusions: Sequence[str]) -> tuple[set[str], set[str]]:
     return files, directories
 
 
+def _path_tree(root: Path, resolve_in: Iterable[str] = ()) -> Tree:
+    """Shared lazy index with one actual origin for every indexed spelling.
+
+    Exact paths are answered without a tree walk. A fallback indexes the same
+    project material as the gate, rather than silently treating a missing fast
+    index as proof that nothing could resolve.
+    """
+    roots = [root.resolve()]
+    for other in resolve_in:
+        extra = (root / other).resolve()
+        if not extra.is_dir():
+            raise ClaimsError(
+                f"resolve_in names {other!r}, which is not a directory here "
+                f"({extra}). Every claim it was to settle would go unchecked."
+            )
+        if extra not in roots:
+            roots.append(extra)
+    return Tree(root=root, roots=tuple(roots), pending_roots=tuple(roots))
+
+
+def _line_documentation(source: str, suffix: str) -> str:
+    """Whole-document context for line-level claims, with stable line numbers.
+
+    Fenced signatures need the unblanked document, so the gate keeps that copy
+    for its document-level reader. Both the gate's line reader and write-time
+    lint use this one reduction before selecting individual line numbers.
+    """
+    reduced, _ = _as_documentation(source, suffix)
+    return outside_fenced_blocks(reduced) if suffix == ".md" else reduced
+
+
 def _signature_index(root: Path, exclusions: Sequence[str]) -> Index:
     """Every signature the project's own code declares, or none at all.
 
@@ -1796,12 +1920,12 @@ def _report_inert_suffixes(
 ) -> None:
     """Say which declared document suffix settled nothing, and which kind of nothing.
 
-    ``[claims] suffixes`` reads as "scan these documents", and every extractor
-    behind it is bound to markdown syntax: a backticked token, a bracket and
-    parenthesis link, a backticked hex run. A format sharing none of it is read
-    and contributes nothing. An adopter added a YAML suffix on 2026-09-09 and
-    got byte-identical output: no extra claims, no note, and a green run that
-    meant less than the one before it.
+    ``[claims] suffixes`` reads as "scan these documents". Most claim forms use
+    markup; numeric file citations also work bare. An adopter added a YAML
+    suffix on 2026-09-09 and got byte-identical output: no extra claims, no note,
+    and a green run that meant less than the one before it. Report no recognized
+    claims separately from no documents read, without pretending every format
+    must contain a particular markup syntax.
 
     reStructuredText is the near miss rather than the miss, and it is the one
     that matters here because Python docstrings are written in it: its inline
@@ -1827,9 +1951,8 @@ def _report_inert_suffixes(
             _warn(
                 found,
                 f"claim suffix {suffix} matched {count} file(s) and yielded no "
-                "claims. Every extractor here reads markdown syntax -- a "
-                "backticked token, a bracket-and-parenthesis link -- so a "
-                "document in another format is read and contributes nothing.",
+                "claims. No supported claim shape was recognized in those documents; "
+                "reading them is not evidence that an assertion was checked.",
             )
 
 
@@ -1979,28 +2102,8 @@ def verify(
 
     covered: set[str] = set()
 
-    files, directories = _index(root, git_ignored(root))
-    roots = [root]
-    for other in resolve_in:
-        # Not `elsewhere`: that is this function's predicate parameter, and
-        # rebinding it to a directory made the first unresolved claim call a
-        # Path (an adopter's report, 2026-09-25).
-        extra = (root / other).resolve()
-        if not extra.is_dir():
-            raise ClaimsError(
-                f"resolve_in names {other!r}, which is not a directory here "
-                f"({extra}). Every claim it was to settle would go "
-                "unchecked and the run would still read clean."
-            )
-        roots.append(extra)
-        more_files, more_directories = _index(extra, git_ignored(extra))
-        # Indexed twice: bare, and under the tree's own name. Notes beside a
-        # repository call it by name -- :shown:`workspace/docs/design.md` -- and
-        # indexing only the inside of that tree reports the reference dead.
-        label = extra.name
-        files |= more_files | {f"{label}/{rel}" for rel in more_files}
-        directories |= more_directories | {f"{label}/{rel}" for rel in more_directories}
-    tree = Tree(root=root, files=files, directories=directories, roots=tuple(roots))
+    tree = _path_tree(root, resolve_in)
+    roots = list(tree.roots)
 
     found = Verification()
     pending: list[tuple[ClaimKind, str, Claim]] = []
@@ -2058,7 +2161,8 @@ def verify(
         before = len(pending)
 
         previous = ""
-        for number, line in enumerate(source.splitlines(), start=1):
+        line_source = _line_documentation(source, path.suffix)
+        for number, line in enumerate(line_source.splitlines(), start=1):
             # Per line, not per file: a withdrawn claim without its line number
             # is a count wearing a report's clothes, and the site is the whole
             # reason for listing these at all.
@@ -2188,15 +2292,20 @@ def verify(
 
     for kind, text, claim in pending:
         found.checked += 1
-        if kind.resolve(text, tree, root / claim.path):
+        context = tree.at(root / claim.path)
+        if kind.resolve(text, context, root / claim.path):
             # Resolving is the gate's answer and not always the writer's: ask
             # the row whether anything actually said yes.
             if kind.settled is not None and \
-                    not kind.settled(text, tree, root / claim.path):
+                    not kind.settled(text, context, root / claim.path):
                 found.unsettled.append(claim)
+                if kind.name == "path":
+                    found.unavailable.append(
+                        f"{claim.path}:{claim.line}: {text} (no readable local target)"
+                    )
                 continue
             if kind.within is not None:
-                problem = kind.within(text, tree)
+                problem = kind.within(text, context)
                 if problem:
                     # Broken, and the reason is in the text the record
                     # fingerprints, so the baseline holds the disagreement
