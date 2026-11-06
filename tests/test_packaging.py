@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 import sys
 import tomllib
 from pathlib import Path
@@ -114,3 +115,20 @@ def test_the_floor_is_exercised_in_ci():
         f"{spelled} does not appear in checks.yml, so the declared floor is never run. "
         "Add it to the test matrix or lower the claim in pyproject.toml."
     )
+
+
+def test_distribution_expectations_name_files_the_project_still_carries():
+    """The config cutover removed an anchor CI still required in the sdist.
+
+    Gate inventory only proves the shell command remains present; it cannot
+    discover a dead filename inside that command. Enumerate the whole explicit
+    expectation set, rather than pinning just the rename that exposed it.
+    """
+    checks = ROOT / ".github/workflows/checks.yml"
+    if not checks.is_file():
+        pytest.skip("no workflow here -- a source distribution prunes .github")
+    match = re.search(r"for want in\s+(.*?)\s*;\s*do", checks.read_text(), re.S)
+    assert match is not None, "no explicit distribution file expectations were found"
+    names = shlex.split(match.group(1).replace("\\\n", " "))
+    assert names, "an empty expected-file list cannot verify the distribution"
+    assert not [name for name in names if not (ROOT / name).is_file()]

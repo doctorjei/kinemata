@@ -115,7 +115,7 @@ jobs:
         run: |
           tar tzf dist/*.tar.gz | sed 's|^[^/]*/||' > /tmp/shipped.txt
           for want in README.md LICENSE.md CHANGELOG.md AIPOLICY.md pyproject.toml \
-                      kinemata.toml docs/design.md docs/introduction.md \
+                      .config/kinemata/general.yap docs/design.md docs/introduction.md \
                       examples/ci-github-actions.yml src/kinemata/cli.py; do
             grep -qx "$want" /tmp/shipped.txt || { echo "missing from sdist: $want"; exit 1; }
           done
