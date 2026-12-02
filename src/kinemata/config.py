@@ -49,7 +49,7 @@ import importlib
 import inspect
 import re
 import tomllib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -243,7 +243,10 @@ class Settings:
     #: five times and seen zero times, and the run looked nearly green.
     claim_file_suffixes: tuple[str, ...] = ()
     #: Markdown boards opting into headline policy and write-time registry checks.
-    lint_boards: tuple[str, ...] = ()
+    #: Keyword-only because it was added after the published positional fields:
+    #: a plain field inserted between ``claim_file_suffixes`` and ``historical``
+    #: consumed the slot existing positional callers used for ``historical``.
+    lint_boards: tuple[str, ...] = field(default=(), kw_only=True)
     #: Path fragments holding superseded records. An archive cites paths and
     #: commits that were real when written; checking it for currency reports
     #: the archive for being an archive.
@@ -605,6 +608,48 @@ def _build_yaml_mapping(spec: dict[str, Any], root: Path, path: Path) -> BaseReg
             f"registry {spec.get('name', '?')!r}: kind 'yaml-mapping' needs PyYAML"
         ) from exc
 
+    def load(source_path: Path, name: str, source: str) -> object:
+        try:
+            return yaml.safe_load(source_path.read_text()) or {}
+        except (OSError, UnicodeError) as exc:
+            raise ConfigError(f"registry {name!r}: cannot read {source}: {exc}") from exc
+        except yaml.YAMLError as exc:
+            raise ConfigError(
+                f"registry {name!r}: {source} is not valid YAML: {exc}"
+            ) from exc
+
+    return _build_mapping(spec, root, load, "yaml-mapping")
+
+
+def _build_yapyon_mapping(
+    spec: dict[str, Any], root: Path, path: Path
+) -> BaseRegistry:
+    """The same mapping model, read as a Yapyon record.
+
+    Yapyon is the durable format for adopting projects, and YamlPlus is its
+    YAML-readable profile: a document valid under both parsers is read here with
+    Yapyon's interpretation. `None` is null; `"None"` is text. `yaml-mapping`
+    remains the YAML interpretation and is not a fallback for this data.
+    """
+    def load(source_path: Path, name: str, source: str) -> object:
+        try:
+            text = source_path.read_text()
+        except (OSError, UnicodeError) as exc:
+            raise ConfigError(f"registry {name!r}: cannot read {source}: {exc}") from exc
+        try:
+            return yapyon.loads_record(text, source=str(source_path))
+        except yapyon.AkanError as exc:
+            raise ConfigError(
+                f"registry {name!r}: {source} is not a Yapyon record: {exc}"
+            ) from exc
+
+    return _build_mapping(spec, root, load, "yapyon-mapping")
+
+
+def _build_mapping(
+    spec: dict[str, Any], root: Path,
+    load: Callable[[Path, str, str], object], kind: str,
+) -> BaseRegistry:
     source = spec.get("source")
     if not source:
         raise ConfigError(f"registry {spec.get('name', '?')!r}: needs 'source'")
@@ -613,7 +658,12 @@ def _build_yaml_mapping(spec: dict[str, Any], root: Path, path: Path) -> BaseReg
         raise ConfigError(f"registry {spec.get('name', '?')!r}: no such file: {path}")
 
     name = spec.get("name", "?")
-    document = yaml.safe_load(path.read_text()) or {}
+    document = load(path, name, source)
+    if not isinstance(document, dict):
+        raise ConfigError(
+            f"registry {name!r}: {source} is a {type(document).__name__}, not a "
+            f"mapping; kind '{kind}' reads a mapping source"
+        )
     document = _descend(document, spec.get("section"), name, source)
 
     depth = spec.get("flatten", 1)
@@ -981,14 +1031,20 @@ REGISTRY_KEYS = frozenset(
 #: an unrecognized key here would refuse the parameterization that naming a
 #: class exists to allow. That kind checks its own vocabulary, through the
 #: constructor.
+#: One mapping data model, two source formats. The keys are shared because
+#: `section`, `flatten`, `separator`, `clause_field` and `syntax` describe the
+#: mapping, not the parser; Yapyon is the durable format for adopting projects.
+MAPPING_KEYS = frozenset(
+    {
+        "source", "section", "clause_field", "syntax", "budget",
+        "line_budget", "flatten", "separator",
+    }
+)
+
 KIND_KEYS = {
     "python-constants": frozenset({"modules", "include_private", "min_length"}),
-    "yaml-mapping": frozenset(
-        {
-            "source", "section", "clause_field", "syntax", "budget",
-            "line_budget", "flatten", "separator",
-        }
-    ),
+    "yaml-mapping": MAPPING_KEYS,
+    "yapyon-mapping": MAPPING_KEYS,
     "toml-value": frozenset(
         {"source", "path", "syntax", "budget", "line_budget"}
     ),
@@ -1177,6 +1233,7 @@ def _build_import(spec: dict[str, Any], root: Path, path: Path) -> Registry:
 BUILDERS = {
     "python-constants": _build_constants,
     "yaml-mapping": _build_yaml_mapping,
+    "yapyon-mapping": _build_yapyon_mapping,
     "toml-value": _build_toml_value,
     "code-patterns": _build_code_patterns,
     "substitutions": _build_substitutions,

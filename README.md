@@ -149,8 +149,9 @@ TOML configurations and the TOML examples below remain supported; the
 [configuration and migration reference](docs/introduction.md#configuration-and-migration)
 explains discovery, path anchoring, and moving one section at a time.
 
-The built-in kinds — `python-constants`, `yaml-mapping`, `toml-value`,
-`code-patterns`, `substitutions`, `bibliography` — are a convenience, **not the
+The built-in kinds — `python-constants`, `yaml-mapping`, `yapyon-mapping`,
+`toml-value`, `code-patterns`, `substitutions`, `bibliography` — are a
+convenience, **not the
 boundary of what a registry can be.** `import` is the extension point: subclass
 `kinemata.contract.BaseRegistry`, implement `entries()`, override `declared()`
 where membership cannot be enumerated, and name the class from your config. This
@@ -655,7 +656,7 @@ removal, visible in a diff.
 by hand can at least declare that the instruction to run them still exists. That
 is a reminder about a reminder, and worth what it sounds like.
 
-The companion guard is a number with an oracle. This suite is **2578 tests**, and
+The companion guard is a number with an oracle. This suite is **2602 tests**, and
 `kinemata claims` settles that figure against `pytest --collect-only`, so a
 suite that silently shrinks fails the gate rather than passing faster.
 

@@ -131,7 +131,11 @@ Moving a supporting file requires updating its `source` pointer; no discovery or
 fallback silently substitutes a same-stem file. Sources still resolve relative to
 the project root, not the directory containing the general configuration.
 Adopter-facing `yaml-mapping` and `toml-value` adapters continue to read their
-native formats.
+native formats. A mapping source that has migrated to Yapyon uses
+`kind = "yapyon-mapping"` instead; YamlPlus is the YAML-readable profile of that
+format, and the Yapyon binding is the interpretation kinemata uses for declared
+values. `yaml-mapping` is the YAML interpretation, not a fallback for Yapyon data:
+`None` becomes the string `"None"` there.
 
 ### Resource lists and confirmation writes
 
@@ -741,6 +745,7 @@ which reads well for scalars and badly for a constructed object.
 |---|---|---|
 | `python-constants` | module-level constants in named `modules` | derived from the values |
 | `yaml-mapping` | a YAML mapping file (`source`), optionally a `section` inside it — one key, or a list of keys to descend through | derived from the values |
+| `yapyon-mapping` | a Yapyon record mapping (`source`), with the same `section`, `flatten` and `separator` behavior. Reads YamlPlus with Yapyon semantics; `None` is null, `"None"` is text | derived from the values |
 | `toml-value` | the **values** a TOML file declares at `path` — a scalar, or a flat list of them. Every other kind makes an identifier out of a *name*; this one makes it out of the value | derived from the values |
 | `code-patterns` | hand-declared `[[registry.entry]]` tables | declared |
 | `substitutions` | inline `words` or an external `.yap`/legacy TOML `source` mapping | the forbidden spelling |
@@ -1293,6 +1298,37 @@ carried beside the identifier, would split the rows and not the verdicts: those 
 `declared(identifier)`, and a field beside the string does not reach it.
 
 ---
+
+## Python API compatibility
+
+The 1.x public surface is deliberately smaller than the source tree:
+
+- **Package-root exports.** `kinemata.__all__` is the canonical list. Adding a
+  name is compatible; removing or re-spelling one of these is not.
+- **Documented extension imports.** The registry protocol and payloads a project
+  implements or hands over: `kinemata.contract.Entry`, `Registry`,
+  `BaseRegistry`, `DEFAULT_BUDGET`, `DEFAULT_LINE_BUDGET`;
+  `kinemata.probe.Case`; the bibliography entry shape; `Crossing` and the
+  `kinemata_undeclared` marker from the pytest plugin; and
+  `kinemata.boundary.load_artifact`/`migrate_artifact` for the documented
+  ratchet conversion. Prefer a root export where one exists, but these paths are
+  supported because adopters already import them.
+- **CLI and configuration semantics.** Existing command names, option spellings
+  and exit-code meanings remain; a new optional command is additive. Valid
+  supported configuration keeps its meaning, and persisted formats keep their
+  documented read and migration behavior. Analysis fixes can change findings;
+  identical diagnostic counts are not promised.
+- **Positional stability.** New optional constructor fields are keyword-only or
+  appended, so an existing positional call keeps binding the same parameters.
+  `Baseline` scopes are independent: update one `Scope` explicitly and pass the
+  resulting tuple; flat fields cannot be merged into multiple scopes and are
+  refused rather than silently ignored.
+
+Not promised: private helpers (`_`-prefixed), human report wording, internal
+caching, arbitrary object pickles, or forward readability of future formats by
+older readers. `kinemata --help` answers the current command surface, and
+`docs/design.md` carries the registry contract; neither is replaced by this
+summary.
 
 ## Refusal semantics
 

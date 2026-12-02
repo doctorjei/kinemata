@@ -13,6 +13,12 @@ carries the decision. A changelog repeating either becomes a second carrier and 
 
 **New**
 
+- **A mapping registry can read a Yapyon record with `kind = "yapyon-mapping"`.**
+  It shares `section`, `flatten`, `separator`, `clause_field` and `syntax` with
+  `yaml-mapping`, but reads the source with Yapyon's typed literal values:
+  `None` stays null and `"None"` is text. YamlPlus is the YAML-readable profile of
+  the same records, so this is the migration path and the durable format after it;
+  `yaml-mapping` remains the YAML interpretation and will read `None` as text.
 - **`[[interpose]] finalize` relabels a session's identifiers once, at session end.** It names a
   function given every identifier the funnel saw, answering the ones that change (or `None` to
   drop one); relabeled rows are judged again and merged where they meet. It is for a rule that

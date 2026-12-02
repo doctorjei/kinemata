@@ -349,6 +349,23 @@ class Scope:
     populations: Mapping[str, str] = field(default_factory=dict)
 
 
+class _Unset:
+    """A constructor argument nobody supplied, distinct from an explicit default.
+
+    ``dataclasses.replace`` passes ``scopes`` for this class, so the flat legacy
+    fields it carries must be recognized when they were actually requested. A
+    plain ``None``/``()`` default cannot tell "changed to the default" from
+    "omitted" -- and silently keeping the old scope is the defect this sentinel
+    exists to prevent.
+    """
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+_UNSET = _Unset()
+
+
 @dataclass(init=False)
 class Baseline:
     """Accepted debt and coverage locks, with independently renewable dates.
@@ -366,25 +383,63 @@ class Baseline:
     def __init__(
         self,
         path: str | Path,
-        accepted: tuple[Accepted, ...] = (),
-        until: date | None = None,
-        by: str = "",
-        note: str = "",
-        coverage: Mapping[str, tuple[str, ...]] | None = None,
-        populations: Mapping[str, str] | None = None,
+        accepted: tuple[Accepted, ...] | _Unset = _UNSET,
+        until: date | _Unset | None = _UNSET,
+        by: str | _Unset = _UNSET,
+        note: str | _Unset = _UNSET,
+        coverage: Mapping[str, tuple[str, ...]] | _Unset | None = _UNSET,
+        populations: Mapping[str, str] | _Unset | None = _UNSET,
         attestations: tuple[Attestation, ...] = (),
         *,
         scopes: Iterable[Scope] | None = None,
     ) -> None:
+        """A scoped baseline, or the legacy single-scope construction.
+
+        ``scopes`` is the source of truth once it is supplied. Flat fields
+        cannot be merged into independent scopes without deciding which scope
+        they mean, so **supplying both is refused rather than silently
+        ignoring the flat values** -- the defect reported by the compatibility
+        audit, where ``dataclasses.replace(baseline, until=...)`` returned a
+        baseline carrying the old date. Change a :class:`Scope` explicitly and
+        pass the resulting ``scopes`` tuple; that keeps each scope's date,
+        signature and coverage with it.
+        """
+        flat = {
+            "accepted": accepted,
+            "until": until,
+            "by": by,
+            "note": note,
+            "coverage": coverage,
+            "populations": populations,
+        }
+        supplied = [name for name, value in flat.items() if value is not _UNSET]
         self.path = Path(path)
         self.attestations = attestations
         if scopes is not None:
+            if supplied:
+                raise BaselineError(
+                    f"Baseline was given scopes and flat field(s) "
+                    f"{', '.join(supplied)}. Independent scope dates are the "
+                    "source of truth; change a Scope explicitly and pass the "
+                    "resulting scopes tuple instead. Refusing rather than "
+                    "silently ignoring the flat values."
+                )
             self.scopes = tuple(scopes)
-        elif accepted or until is not None or by or note or coverage or populations:
+            return
+        accepted_value = () if accepted is _UNSET else accepted
+        until_value = None if until is _UNSET else until
+        by_value = "" if by is _UNSET else by
+        note_value = "" if note is _UNSET else note
+        coverage_value = None if coverage is _UNSET else coverage
+        populations_value = None if populations is _UNSET else populations
+        if (accepted_value or until_value is not None or by_value or note_value
+                or coverage_value or populations_value):
             self.scopes = (Scope(
-                until=until, by=by, note=note,
-                scans=tuple(sorted({item.registry for item in accepted})),
-                accepted=accepted, coverage=coverage or {}, populations=populations or {},
+                until=until_value, by=by_value, note=note_value,
+                scans=tuple(sorted({item.registry for item in accepted_value})),
+                accepted=accepted_value,
+                coverage=coverage_value or {},
+                populations=populations_value or {},
             ),)
         else:
             self.scopes = ()
